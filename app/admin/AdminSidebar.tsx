@@ -102,8 +102,14 @@ export default function AdminSidebar({
         {isAdmin && <SidebarButton
           active={activePanel === "wholesale"}
           icon="🏢"
-          label={t("admin.wholesale")}
+          label={a("Wholesale accounts")}
           onClick={() => setActivePanel("wholesale")}
+        />}
+        {isAdmin && <SidebarButton
+          active={activePanel === "b2b"}
+          icon="🏷️"
+          label={a("B2B accounts")}
+          onClick={() => setActivePanel("b2b")}
         />}
         {isAdmin && <SidebarButton
           active={activePanel === "pricing"}

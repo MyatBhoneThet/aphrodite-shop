@@ -30,6 +30,7 @@ export type CurrentUser = {
     | "approved"
     | "rejected"
     | "suspended";
+  b2b_status?: "not_applied" | "approved" | "suspended";
 };
 
 export type CurrentUserState = {

@@ -87,7 +87,7 @@ export default function WholesaleRulesCard() {
   return (
     <form onSubmit={save} className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-zinc-100 sm:p-6">
       <h2 className="text-lg font-black">Wholesale terms</h2>
-      <p className="mt-1 text-sm text-zinc-600">Apply to every wholesale (B2B) order. Retail customers are not affected. Use 0 for no minimum.</p>
+      <p className="mt-1 text-sm text-zinc-600">Apply to every wholesale order. B2B accounts use separate pricing and standard order terms. Use 0 for no minimum.</p>
       {!rules && !error && <p className="mt-3 text-sm text-zinc-400">Loading…</p>}
       {(rules || error) && (
         <>

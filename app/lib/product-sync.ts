@@ -17,6 +17,7 @@ import {
   linkLaptopPoolAliases,
   selectPendingLaptopSheetUnits,
   previewStockCorrections,
+  syncSheetB2B,
   syncSheetWholesale,
   upsertProductionProducts,
   type StockCorrectionPlan,
@@ -98,6 +99,7 @@ async function applySheetSnapshot(sheet: SheetSnapshot, photoSchemaReady: boolea
 
   let syncedProducts: Awaited<ReturnType<typeof upsertProductionProducts>>;
   let wholesale: Awaited<ReturnType<typeof syncSheetWholesale>> | null = null;
+  let b2b: Awaited<ReturnType<typeof syncSheetB2B>> | null = null;
   try {
     syncedProducts = await upsertProductionProducts(products, { includeSheetPhotoModel: photoSchemaReady });
     const pendingUnits = syncedProducts.flatMap(product => product.sheet_units ?? []);
@@ -111,6 +113,16 @@ async function applySheetSnapshot(sheet: SheetSnapshot, photoSchemaReady: boolea
           source_key: product.sourceKey,
           unit_price: product.sheetWholesale?.unitPrice ?? null,
           min_quantity: product.sheetWholesale?.minQuantity ?? null,
+        }))
+      );
+    }
+    const b2bManaged = products.filter((product) => product.sheetB2B !== undefined);
+    if (b2bManaged.length) {
+      b2b = await syncSheetB2B(
+        b2bManaged.map((product) => ({
+          source_key: product.sourceKey,
+          unit_price: product.sheetB2B?.unitPrice ?? null,
+          min_quantity: product.sheetB2B?.minQuantity ?? null,
         }))
       );
     }
@@ -143,6 +155,7 @@ async function applySheetSnapshot(sheet: SheetSnapshot, photoSchemaReady: boolea
   return {
     ok: true as const,
     wholesale,
+    b2b,
     count: syncedProducts.length,
     skippedRows,
     summary,

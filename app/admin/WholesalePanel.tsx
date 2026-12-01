@@ -186,7 +186,7 @@ export default function WholesalePanel() {
       };
 
       setAccounts(accountsData.accounts ?? []);
-      setPriceLists(listsData.priceLists ?? []);
+      setPriceLists((listsData.priceLists ?? []).filter((list) => list.name !== "Sheet B2B (MMK)"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load data.");
     } finally {
@@ -283,12 +283,12 @@ export default function WholesalePanel() {
         void updateAccount(businessDraft.account, { action: "grant", price_list_id: businessDraft.priceListId || undefined,
           business_name: businessDraft.name, business_review_note: businessDraft.note, business_verified: true });
       }} className="space-y-4 rounded-2xl border border-blue-200 bg-white p-5">
-        <h3 className="text-lg font-bold">{a("Verify B2B business:")} {businessDraft.account.email}</h3>
+        <h3 className="text-lg font-bold">{a("Verify wholesale business:")} {businessDraft.account.email}</h3>
         <p className="text-sm text-zinc-600">{a("Call the business contact, check the shop/business address and reseller purpose. A shared signup code alone does not qualify a customer.")}</p>
         <fieldset disabled={saving} className="space-y-3">
           <label className="block text-sm font-semibold">{a("Business / shop name")}<input required minLength={2} maxLength={160} value={businessDraft.name} onChange={e => setBusinessDraft({ ...businessDraft, name: e.target.value })} className="mt-1 w-full rounded-xl border p-3" /></label>
           <label className="block text-sm font-semibold">{a("Private verification note")}<textarea required minLength={10} maxLength={500} value={businessDraft.note} onChange={e => setBusinessDraft({ ...businessDraft, note: e.target.value })} className="mt-1 w-full rounded-xl border p-3" placeholder={a("Business contact called, shop/address checked, reseller purpose confirmed. Do not store national ID or bank credentials.")} /></label>
-          <label className="flex gap-3 text-sm"><input type="checkbox" required checked={businessDraft.verified} onChange={e => setBusinessDraft({ ...businessDraft, verified: e.target.checked })} />{a("I completed these business checks and approve B2B pricing.")}</label>
+          <label className="flex gap-3 text-sm"><input type="checkbox" required checked={businessDraft.verified} onChange={e => setBusinessDraft({ ...businessDraft, verified: e.target.checked })} />{a("I completed these business checks and approve wholesale pricing.")}</label>
           <div className="flex gap-3"><button className="rounded-full bg-green-700 px-5 py-2 text-white">{saving ? a("Saving…") : a("Approve business")}</button><button type="button" onClick={() => setBusinessDraft(null)} className="rounded-full border px-5 py-2">{a("Cancel")}</button></div>
         </fieldset>
       </form>}
@@ -306,7 +306,7 @@ export default function WholesalePanel() {
         <div className="border-b px-5 py-4">
           <h2 className="font-bold">{a("Wholesale registration codes")}</h2>
           <p className="text-sm text-zinc-500">
-             {a("Give a code to a business customer. They type it on the &ldquo;Business&rdquo; tab of the signup page to create a wholesale account. The full code is shown once, here, and is never stored — so copy it before you leave this page.")} </p>
+             {a("Give a code to a wholesale customer. They enter it on the Wholesale signup page. The full code is shown once, here, and is never stored — so copy it before you leave this page.")} </p>
         </div>
 
         <div className="space-y-4 px-5 py-4">
@@ -430,9 +430,9 @@ export default function WholesalePanel() {
       <div className="rounded-2xl bg-white shadow-sm ring-1 ring-zinc-100">
         <div className="flex flex-col gap-4 border-b px-5 py-4 md:flex-row md:items-center md:justify-between">
           <div>
-            <h2 className="font-bold">{a("Wholesale Accounts")}</h2>
+            <h2 className="font-bold">{a("Wholesale accounts")}</h2>
             <p className="text-sm text-zinc-500">
-               {a("Verify business customers before granting wholesale access. Assign price lists, suspend or revoke. Wholesale customers log in like any other customer and automatically see tier prices.")} </p>
+               {a("Verify reseller businesses before granting wholesale access. Assign wholesale price lists, suspend or revoke. Wholesale customers log in like any other customer and see their wholesale prices.")} </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -472,7 +472,7 @@ export default function WholesalePanel() {
               const chosenList =
                 selectedPriceList[account.id] ??
                 account.price_list_id ??
-                priceLists.find((list) => list.name === "Sheet B2B (MMK)" && list.is_active)?.id ??
+                priceLists.find((list) => list.name === "Sheet Wholesale (MMK)" && list.is_active)?.id ??
                 priceLists.find((list) => list.is_active)?.id ??
                 "";
 
@@ -502,7 +502,7 @@ export default function WholesalePanel() {
                         }`}
                       >
                         {status === "approved"
-                          ? account.business_verified_at ? a("Verified B2B") : a("Needs business verification")
+                            ? account.business_verified_at ? a("Wholesale active") : a("Needs business verification")
                           : status === "suspended"
                           ? a("Wholesale (suspended)")
                           : a("Retail")}
@@ -535,7 +535,7 @@ export default function WholesalePanel() {
                             }
                             className="rounded-full bg-green-600 px-4 py-2 text-xs font-semibold text-white hover:bg-green-700"
                           >
-                             {a("Verify business / grant B2B")} </button>
+                             {a("Verify business / grant wholesale")} </button>
                         </>
                       )}
 

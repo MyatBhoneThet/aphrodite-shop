@@ -507,7 +507,7 @@ export default function ProductDetailsClient({
               {userStatus === "ready" && !currentUser && (
                 <p className="mt-2 text-xs text-zinc-500">
                   <Link href="/register?type=wholesale" className="font-semibold text-zinc-600 underline underline-offset-2 hover:text-red-600">
-                    {text("Business buyer? Wholesale prices")} →
+                    {text("Wholesale customer? Create a wholesale account")} →
                   </Link>
                 </p>
               )}

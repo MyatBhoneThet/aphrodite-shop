@@ -12,6 +12,7 @@ type CustomerRow = {
   full_name: string | null;
   phone: string | null;
   role: "normal" | "wholesale";
+  b2b_status?: "not_applied" | "approved" | "suspended";
   created_at: string;
   orderCount: number;
   totalSpent: number;
@@ -102,6 +103,7 @@ function CustomerDetail({ id, onBack }: { id: string; onBack: () => void }) {
             <p className="text-sm text-zinc-600">{profile.phone || "No phone on the account"}</p>
           </div>
           {profile.role === "wholesale" && <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-800">Wholesale</span>}
+          {profile.b2b_status === "approved" && <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">B2B</span>}
         </div>
         <div className="mt-4 grid grid-cols-3 gap-3 text-center">
           <div className="rounded-xl bg-zinc-50 p-3"><p className="text-xs font-semibold text-zinc-500">Orders</p><p className="text-xl font-black">{detail.orders.length}</p></div>
@@ -226,7 +228,7 @@ export default function CustomersPanel() {
           <li key={customer.id}>
             <button type="button" onClick={() => setOpenId(customer.id)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-5 py-4 text-left transition hover:bg-zinc-50">
               <span className="min-w-[12rem] flex-1">
-                <span className="block break-words font-semibold">{customer.full_name || "Unnamed customer"}{customer.role === "wholesale" && <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-bold text-violet-800">Wholesale</span>}</span>
+                <span className="block break-words font-semibold">{customer.full_name || "Unnamed customer"}{customer.role === "wholesale" && <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-bold text-violet-800">Wholesale</span>}{customer.b2b_status === "approved" && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">B2B</span>}</span>
                 <span className="block break-all text-xs text-zinc-500">{customer.email}{customer.phone ? ` · ${customer.phone}` : ""}</span>
               </span>
               <span className="text-sm"><span className="font-bold">{customer.orderCount}</span> <span className="text-zinc-500">orders</span></span>

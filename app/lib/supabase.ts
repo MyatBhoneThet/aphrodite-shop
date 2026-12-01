@@ -25,12 +25,15 @@ export type WholesaleStatus =
   | "approved"
   | "suspended";
 
+export type B2BStatus = "not_applied" | "approved" | "suspended";
+
 export type Profile = {
   id: string;
   email: string;
   full_name: string | null;
   role: UserRole;
   wholesale_status: WholesaleStatus;
+  b2b_status?: B2BStatus;
   business_name?: string | null;
   business_verified_at?: string | null;
   price_list_id: string | null;
@@ -3825,10 +3828,10 @@ export async function insertRegistrationRequestService(fields: {
 // would return an empty list under the admin's own token. Callers MUST run
 // requireAdmin() first (adminListWholesaleAccounts does).
 export async function selectCustomerProfiles(
-  filters: { search?: string | null; wholesaleOnly?: boolean } = {}
+  filters: { search?: string | null; wholesaleOnly?: boolean; b2bCandidates?: boolean } = {}
 ) {
   const params = new URLSearchParams({
-    select: "id,email,full_name,role,wholesale_status,price_list_id,business_name,business_verified_at,created_at",
+    select: "id,email,full_name,role,wholesale_status,b2b_status,price_list_id,business_name,business_verified_at,created_at",
     role: "in.(normal,wholesale)",
     order: "created_at.desc",
     limit: "200",
@@ -3836,6 +3839,12 @@ export async function selectCustomerProfiles(
 
   if (filters.wholesaleOnly) {
     params.set("wholesale_status", "in.(approved,suspended)");
+  }
+  if (filters.b2bCandidates) {
+    params.set("role", "eq.normal");
+    params.set("wholesale_status", "eq.not_applied");
+  } else {
+    params.set("b2b_status", "eq.not_applied");
   }
 
   const search = filters.search?.trim();
@@ -3909,7 +3918,7 @@ export async function selectProfilesByIdsService(userIds: string[]) {
 
 export async function updateProfileWholesaleService(
   userId: string,
-  fields: Partial<Pick<Profile, "role" | "wholesale_status" | "price_list_id" | "business_name" | "business_verified_at">>
+  fields: Partial<Pick<Profile, "role" | "wholesale_status" | "b2b_status" | "price_list_id" | "business_name" | "business_verified_at">>
 ) {
   const rows = await supabaseRest<Profile[]>(
     `profiles?id=eq.${encodeURIComponent(userId)}`,
@@ -4314,7 +4323,7 @@ function throwCodError(error: unknown): never {
     if (message.includes("COD_EVENT_STATUS")) throw conflict("Update the order status before adding this delivery event. Delivered events require a delivered order.");
     if (message.includes("COD_ORDER_CLOSED")) throw conflict("This order is closed.");
     if (message.includes("COD_OPEN_LIMIT")) throw conflict("You already have 3 pending COD orders. Please contact support or cancel an accidental duplicate first.");
-    if (/schema cache|does not exist|could not find the function/i.test(message)) throw serviceUnavailable("Apply the COD/B2B migration in the supplied setup guide, then try again.");
+    if (/schema cache|does not exist|could not find the function/i.test(message)) throw serviceUnavailable("Apply the Supabase migrations in README.md, including 20261130000300_separate_b2b_accounts_and_sheet_prices.sql, then try again.");
     throw error;
 }
 
@@ -4333,6 +4342,10 @@ export function getCodReviewContext(actorId: string, orderId: string) {
 }
 
 export function syncSheetWholesale(rows: { source_key: string; unit_price: number | null; min_quantity: number | null }[]) {
+  return codRpc<{ synced: number; price_list_id: string }>("sync_sheet_wholesale", { p_rows: rows });
+}
+
+export function syncSheetB2B(rows: { source_key: string; unit_price: number | null; min_quantity: number | null }[]) {
   return codRpc<{ synced: number; price_list_id: string }>("sync_sheet_b2b", { p_rows: rows });
 }
 
@@ -4501,10 +4514,11 @@ export type CustomerProfileRow = {
   phone: string | null;
   role: "normal" | "wholesale";
   wholesale_status: string | null;
+  b2b_status: string | null;
   created_at: string;
 };
 
-const CUSTOMER_COLUMNS = "id,email,full_name,phone,role,wholesale_status,created_at";
+const CUSTOMER_COLUMNS = "id,email,full_name,phone,role,wholesale_status,b2b_status,created_at";
 
 /** Strips characters that have a meaning inside a PostgREST filter. */
 function filterSafe(text: string) {

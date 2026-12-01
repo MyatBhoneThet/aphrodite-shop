@@ -49,6 +49,8 @@ export type ProductSheetRow = Omit<Product, "id"> & {
   sheetUnits?: LaptopSheetUnit[];
   /** Undefined = legacy sheet: preserve tiers. Null = explicitly not enabled. */
   sheetWholesale?: { unitPrice: number; minQuantity: number } | null;
+  /** The separate per-unit price for approved B2B accounts. */
+  sheetB2B?: { unitPrice: number; minQuantity: 1 } | null;
   rowNumber: number;
   sourceKey: string;
   sourceSheet: ProductionSheetName;
@@ -433,6 +435,13 @@ export function readSheetWholesale(headers: string[], cells: unknown[], retail: 
   return { unitPrice: price, minQuantity: minimum };
 }
 
+export function readSheetB2B(headers: string[], cells: unknown[]): ProductSheetRow["sheetB2B"] {
+  const index = headers.indexOf("b2b_price_update");
+  if (index < 0) return undefined;
+  const unitPrice = parsePrice(cells[index]);
+  return unitPrice && unitPrice <= 2147483647 ? { unitPrice, minQuantity: 1 } : null;
+}
+
 export function readSheetPromotion(headers: string[], cells: unknown[], retail: number): Promotion | null {
   const price = Number(cleanText(cells[headers.indexOf("promo_price_mmk")]).replace(/,/g, ""));
   if (!Number.isFinite(retail) || retail <= 0 || price <= 0 || !Number.isInteger(price) || price >= retail || price > 2147483647) return null;
@@ -456,6 +465,7 @@ function productRow({
   specs,
   fullSpecs,
   sheetWholesale,
+  sheetB2B,
 }: {
   rowNumber: number;
   sourceKey: string;
@@ -470,6 +480,7 @@ function productRow({
   specs: Product["specs"];
   fullSpecs: Product["fullSpecs"];
   sheetWholesale?: ProductSheetRow["sheetWholesale"];
+  sheetB2B?: ProductSheetRow["sheetB2B"];
 }): ProductSheetRow {
   const stockQuantity = rowStock.quantity;
   return {
@@ -480,6 +491,7 @@ function productRow({
     sourceSheet,
     photoModel: normalizeSheetPhotoModel(photoModel),
     sheetWholesale,
+    sheetB2B,
     name,
     type,
     category,
@@ -572,6 +584,7 @@ function parseLaptops(values: unknown[][], sheet: LaptopSheetName, skippedRows: 
         sheetWholesale: unitInventory && sheet === "Laptops"
           ? updatedWholesalePrice(cells[requireColumn(headers, sheet, "wholesale_si_price_update")], price, 1)
           : readSheetWholesale(headers, cells, price),
+        sheetB2B: readSheetB2B(headers, cells),
         type: "laptop",
         category: "Laptop",
         brand,
@@ -677,6 +690,7 @@ function parseInventorySheet(
         sheetWholesale: wholesaleIndex === -1 || legacyWholesale !== undefined
           ? legacyWholesale
           : updatedWholesalePrice(cells[wholesaleIndex], price, 3),
+        sheetB2B: readSheetB2B(headers, cells),
         type: "accessory",
         category,
         brand,
@@ -833,6 +847,7 @@ function mergeProductRows(rows: ProductSheetRow[]) {
     current.price = Math.max(current.price, row.price);
     // Conflicting duplicate-row terms are not silently combined into a deal.
     if (JSON.stringify(current.sheetWholesale) !== JSON.stringify(row.sheetWholesale)) current.sheetWholesale = null;
+    if (JSON.stringify(current.sheetB2B) !== JSON.stringify(row.sheetB2B)) current.sheetB2B = null;
 
     if ((row.specs.detail?.length ?? 0) > (current.specs.detail?.length ?? 0)) {
       current.specs = row.specs;

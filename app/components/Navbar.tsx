@@ -14,7 +14,7 @@ import { CATALOG_SECTION_DETAILS } from "../lib/catalog";
 
 const catalogLinks = Object.values(CATALOG_SECTION_DETAILS);
 
-type CurrentUser = { email: string; role: UserRole; wholesale_status?: string };
+type CurrentUser = { email: string; role: UserRole; wholesale_status?: string; b2b_status?: string };
 type Props = {
   search: string;
   setSearch: (value: string) => void;

@@ -944,7 +944,7 @@ export default function CartPage() {
                 <Link href="/login?next=/cart" className="block w-full rounded-xl bg-red-600 px-4 py-3 text-center text-sm font-bold text-white hover:bg-red-700 sm:px-5 sm:py-4 sm:text-base">{text("Log in to check out")}</Link>
                 <Link href="/register" className="block w-full rounded-xl border border-zinc-300 bg-white px-4 py-3 text-center text-sm font-bold hover:border-red-500 hover:text-red-600 sm:px-5 sm:text-base">{text("Create an account")}</Link>
                 <p className="text-xs leading-5 text-zinc-500">{text("Your items are saved on this device. Log in to place your order and they will move into your account cart.")}</p>
-                <p className="text-xs leading-5 text-zinc-400">{text("These are retail prices. Wholesale prices apply after you log in with an approved business account.")}</p>
+                <p className="text-xs leading-5 text-zinc-400">{text("These are retail prices. Approved Wholesale and B2B accounts see their account prices after they log in.")}</p>
               </div> : !checkoutMode ? <button type="button" onClick={continueToCheckout} disabled={selectedItemIds.size === 0 || hasPendingPrices} className="mt-4 w-full rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white disabled:bg-zinc-400 sm:mt-6 sm:px-5 sm:py-4 sm:text-base">{text("Checkout selected items")}</button> : <form onSubmit={handleCheckout} className="mt-6 space-y-4">
                 {savedAddresses.length > 0 && <div>
                   <label htmlFor="saved-address" className="mb-1 block text-sm font-semibold">Saved address</label>

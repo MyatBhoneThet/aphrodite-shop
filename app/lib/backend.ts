@@ -181,6 +181,7 @@ import {
 } from "./product-alerts";
 import {
   expandPercentBands,
+  isB2BApproved,
   isTierEffective,
   isWholesaleApproved,
   priceLine,
@@ -307,35 +308,40 @@ export function productDTO(
       unitPrice: promo ? Math.min(tier.unit_price, promo.price) : tier.unit_price,
     }));
 
+  const unitTier = visibleTiers.find((tier) => tier.minQuantity === 1);
   return visibleTiers.length > 0
-    ? { ...publicFields, tiers: visibleTiers }
+    ? { ...publicFields, ...(unitTier ? { customerPrice: unitTier.unitPrice } : {}), tiers: visibleTiers }
     : publicFields;
 }
 
 // ---------------------------------------------------------------------------
-// Wholesale pricing context -- the ONLY place entitlement is derived.
+// Customer price context -- the ONLY place price-list entitlement is derived.
 // Profile data comes from requireUserFromRequest (a fresh DB read per
 // request), never from anything the browser claims.
 // ---------------------------------------------------------------------------
 
-export type WholesaleContext = {
+export type CustomerPricingContext = {
+  kind: "wholesale" | "b2b";
   priceList: PriceListRow;
   tiersByProduct: Map<number, PriceTierRow[]>;
   /** "% off retail" bands for this list: list-wide rows plus any per-product
    *  overrides. Empty for lists that still use fixed per-product prices. */
   percentBands: PercentBandRow[];
-  /** Minimum order and pay-first rules for wholesale orders. */
-  rules: WholesaleRules;
+  /** Wholesale order rules; B2B account orders use standard checkout terms. */
+  rules: WholesaleRules | null;
 };
 
-export async function wholesaleContext(
+export async function customerPricingContext(
   user: CurrentUser | null,
   productIds: number[]
-): Promise<WholesaleContext | null> {
-  if (!user || !isWholesaleApproved(user.profile)) return null;
+): Promise<CustomerPricingContext | null> {
+  if (!user) return null;
+  const wholesale = isWholesaleApproved(user.profile);
+  const b2b = isB2BApproved(user.profile);
+  if (!wholesale && !b2b) return null;
 
   // Optional: hold wholesale prices back until an admin has verified the business licence.
-  if (licenceRequired()) {
+  if (wholesale && licenceRequired()) {
     const company = await selectCompanyDetails(user.id).catch(() => null);
     if (company?.licence_status !== "verified") return null;
   }
@@ -346,6 +352,7 @@ export async function wholesaleContext(
   );
 
   if (!priceList || !priceList.is_active) return null;
+  if (b2b && priceList.name !== "Sheet B2B (MMK)") return null;
 
   const tiersByProduct = new Map<number, PriceTierRow[]>();
 
@@ -362,13 +369,19 @@ export async function wholesaleContext(
     tiersByProduct.set(tier.product_id, list);
   }
 
-  return { priceList, tiersByProduct, percentBands, rules: await getWholesaleRules() };
+  return {
+    kind: b2b ? "b2b" : "wholesale",
+    priceList,
+    tiersByProduct,
+    percentBands,
+    rules: wholesale ? await getWholesaleRules() : null,
+  };
 }
 
 function cartResponse(
   rows: CartItemRow[],
   user: CurrentUser | null,
-  context: WholesaleContext | null
+  context: CustomerPricingContext | null
 ): CartSummary {
   const items = rows.flatMap((row) => {
     if (!row.products) return [];
@@ -382,6 +395,7 @@ function cartResponse(
       tiers,
       percentBands: context?.percentBands ?? [],
       productId: product.id,
+      tierLabel: context?.kind === "b2b" ? "B2B price" : "Wholesale tier",
     });
     // The visible tier ladder must show percentage bands too, otherwise a
     // customer on a "% off retail" list would see an empty price table.
@@ -425,23 +439,23 @@ function cartResponse(
     totalQuantity: items.reduce((sum, item) => sum + item.quantity, 0),
     retailSubtotal,
     totalSavings: items.reduce((sum, item) => sum + item.pricing.savings, 0),
-    wholesale: context !== null,
+    wholesale: context?.kind === "wholesale",
     minimumOrder:
-      context && (context.rules.minAmount > 0 || context.rules.minUnits > 0)
+      context?.kind === "wholesale" && context.rules && (context.rules.minAmount > 0 || context.rules.minUnits > 0)
         ? { minAmount: context.rules.minAmount, minUnits: context.rules.minUnits }
         : null,
-    prepayRequired: Boolean(context?.rules.prepayRequired),
+    prepayRequired: Boolean(context?.kind === "wholesale" && context.rules?.prepayRequired),
   };
 }
 
-function wishlistResponse(rows: WishlistItemRow[]) {
+function wishlistResponse(rows: WishlistItemRow[], context: CustomerPricingContext | null) {
   return rows.flatMap((row) =>
     row.products
       ? [
           {
             id: row.id,
             product_id: row.product_id,
-            product: productDTO(mapProductRow(row.products), null),
+            product: productDTO(mapProductRow(row.products), null, context?.tiersByProduct.get(row.product_id)),
             created_at: row.created_at,
           },
         ]
@@ -549,6 +563,7 @@ function customerSettingsResponse(
     account: {
       role: profile.role,
       wholesale_status: profile.wholesale_status,
+      b2b_status: profile.b2b_status,
       price_list_id: profile.price_list_id,
       price_list_name: priceListName,
     },
@@ -734,7 +749,7 @@ export async function getProductsForViewer(
         limit: filters.limit,
         offset: filters.offset,
       })).map(mapProductRow);
-  const context = await wholesaleContext(
+  const context = await customerPricingContext(
     viewer,
     products.map((product) => product.id)
   );
@@ -766,7 +781,7 @@ export async function getProductForViewer(
     if (!product) return null;
   }
 
-  const context = await wholesaleContext(viewer, [id]);
+  const context = await customerPricingContext(viewer, [id]);
   const tiers = context?.tiersByProduct.get(id) ?? [];
   const pricing = priceLine({
     retailPrice: product.price,
@@ -775,14 +790,22 @@ export async function getProductForViewer(
     tiers,
     percentBands: context?.percentBands ?? [],
     productId: id,
+    tierLabel: context?.kind === "b2b" ? "B2B price" : "Wholesale tier",
   });
 
   const [related, versions] = await Promise.all([
     getRelatedProducts(product),
     selectProductVariants(product),
   ]);
-  const otherVersions = versions.map(mapProductRow)
+  const versionProducts = versions.map(mapProductRow)
     .filter(item => item.id !== product.id && isSameVariantGroup(item, product));
+  const [versionContext, relatedContext] = await Promise.all([
+    customerPricingContext(viewer, versionProducts.map((item) => item.id)),
+    customerPricingContext(viewer, related.map((item) => item.id)),
+  ]);
+  const otherVersions = versionProducts.map((item) =>
+    productDTO(item, null, versionContext?.tiersByProduct.get(item.id))
+  );
 
   // Percentage bands are part of the visible ladder as well (see cartResponse).
   const ladder = context
@@ -800,11 +823,14 @@ export async function getProductForViewer(
         ? productDTO(product, viewer)
         : productDTO(product, null, ladder),
     pricing,
-    wholesale: context !== null,
-    relatedProducts: related.map((item) => productDTO(item, null)),
+    wholesale: context?.kind === "wholesale",
+    relatedProducts: related.map((item) => productDTO(item, null, relatedContext?.tiersByProduct.get(item.id))),
     // Versions of the same model the customer can switch between (256 GB /
     // 512 GB). Each is its own product with its own stock.
-    variants: variantOptions([product, ...otherVersions], product.id),
+    variants: variantOptions([
+      productDTO(product, null, tiers),
+      ...otherVersions,
+    ], product.id),
   };
 }
 
@@ -837,7 +863,7 @@ export async function getRecentlyViewedProducts(user: CurrentUser) {
     const productsById = new Map(
       rows.map((row) => [row.id, mapProductRow(row)])
     );
-    const context = await wholesaleContext(user, productIds);
+    const context = await customerPricingContext(user, productIds);
 
     return history.flatMap((entry) => {
       const product = productsById.get(entry.product_id);
@@ -1353,7 +1379,7 @@ export async function purgeExpiredDeletedProducts(now = new Date(), limit = 10) 
 
 export async function getCart(user: CurrentUser) {
   const rows = await selectCart(user.id, user.accessToken);
-  const context = await wholesaleContext(
+  const context = await customerPricingContext(
     user,
     rows.map((row) => row.product_id)
   );
@@ -1670,7 +1696,9 @@ export async function clearUserCart(user: CurrentUser) {
 }
 
 export async function getWishlist(user: CurrentUser) {
-  return wishlistResponse(await selectWishlist(user.id, user.accessToken));
+  const rows = await selectWishlist(user.id, user.accessToken);
+  const context = await customerPricingContext(user, rows.map((row) => row.product_id));
+  return wishlistResponse(rows, context);
 }
 
 export async function addWishlistItem(user: CurrentUser, productId: number) {
@@ -1710,7 +1738,7 @@ export async function removeWishlistItem(user: CurrentUser, id: string) {
  * storefront therefore never has to poll. The same comparison is used by the
  * catalogue synchronization job to send opted-in email notifications.
  */
-function productAlertResponse(rows: ProductAlertRow[]) {
+function productAlertResponse(rows: ProductAlertRow[], context: CustomerPricingContext | null = null) {
   return rows.flatMap((row) => {
     if (!row.products) return [];
 
@@ -1731,7 +1759,7 @@ function productAlertResponse(rows: ProductAlertRow[]) {
     return [
       {
         ...alert,
-        product: productDTO(product, null),
+        product: productDTO(product, null, context?.tiersByProduct.get(product.id)),
         status: evaluateAlert(alert, product),
       },
     ];
@@ -1739,7 +1767,9 @@ function productAlertResponse(rows: ProductAlertRow[]) {
 }
 
 export async function getProductAlerts(user: CurrentUser) {
-  return productAlertResponse(await selectProductAlerts(user.id));
+  const rows = await selectProductAlerts(user.id);
+  const context = await customerPricingContext(user, rows.map((row) => row.product_id));
+  return productAlertResponse(rows, context);
 }
 
 export async function addProductAlert(
@@ -1923,7 +1953,7 @@ export async function createOrder(
   const productRows = await selectProductsByIdsService(selectedProducts);
   const productsById = new Map(productRows.map((row) => [row.id, row]));
 
-  const context = await wholesaleContext(user, selectedProducts);
+  const context = await customerPricingContext(user, selectedProducts);
 
   const lines = selectedProducts.map((productId) => {
     const quantity = quantityByProduct.get(productId) ?? 0;
@@ -1954,6 +1984,7 @@ export async function createOrder(
       tiers: context?.tiersByProduct.get(productId) ?? [],
       percentBands: context?.percentBands ?? [],
       productId,
+      tierLabel: context?.kind === "b2b" ? "B2B price" : "Wholesale tier",
     });
 
     return {
@@ -1984,7 +2015,7 @@ export async function createOrder(
   const prepaid = isPrepaidMethod(paymentMethod);
 
   // Wholesale terms: a minimum order, and (by default) pay by bank transfer first.
-  if (context) {
+  if (context?.kind === "wholesale" && context.rules) {
     const problem = wholesaleOrderProblem(context.rules, {
       total: totalAmount,
       units: lines.reduce((sum, line) => sum + line.quantity, 0),
@@ -2020,7 +2051,7 @@ export async function createOrder(
 
   // The buyer's purchase-order number is only for wholesale accounts. The order
   // is already committed, so a failure here is logged, never reported as a failed checkout.
-  if (context && body.po_number) {
+  if (context?.kind === "wholesale" && body.po_number) {
     await updateOrderPoNumber(result.order_id, body.po_number).catch((error) =>
       console.error("[orders] could not save the PO number", { order_id: result.order_id, error: error instanceof Error ? error.message : String(error) })
     );
@@ -2452,6 +2483,97 @@ export async function adminListWholesaleAccounts(
   return selectCustomerProfiles(filters);
 }
 
+export async function adminListB2BAccounts(user: CurrentUser, search?: string | null) {
+  requireAdmin(user);
+  return selectCustomerProfiles({ search, b2bCandidates: true });
+}
+
+export async function adminUpdateB2BAccount(
+  user: CurrentUser,
+  targetUserId: string,
+  action: "grant" | "revoke" | "suspend" | "reactivate"
+) {
+  requireAdmin(user);
+  if (targetUserId === user.id) throw forbidden("You cannot grant B2B access to your own account.");
+
+  const profile = await selectProfileByIdService(targetUserId);
+  if (!profile || profile.role !== "normal") throw notFound("Retail customer not found.");
+
+  if (action === "grant") {
+    if (profile.b2b_status === "approved") throw conflict("This customer already has B2B access.");
+    if (profile.b2b_status === "suspended") throw conflict("Reactivate the suspended B2B account instead.");
+    if (profile.wholesale_status !== "not_applied" || profile.business_verified_at) {
+      throw conflict("Wholesale accounts use the separate Wholesale Accounts controls.");
+    }
+
+    const list = (await selectPriceLists(user.accessToken)).find(
+      (candidate) => candidate.name === "Sheet B2B (MMK)" && candidate.is_active
+    );
+    if (!list) throw badRequest("The active Sheet B2B (MMK) price list is missing. Apply the B2B accounts migration and sync products first.");
+
+    const updated = await updateProfileWholesaleService(targetUserId, {
+      b2b_status: "approved",
+      price_list_id: list.id,
+    });
+    await insertAuditLog({
+      actor_id: user.id,
+      action: "b2b.account.grant",
+      target_type: "profile",
+      target_id: targetUserId,
+      previous_data: { b2b_status: profile.b2b_status, price_list_id: profile.price_list_id },
+      new_data: { b2b_status: "approved", price_list_id: list.id },
+    });
+    return updated;
+  }
+
+  if (action === "revoke") {
+    if (profile.b2b_status === "not_applied") throw conflict("This customer has no B2B access to revoke.");
+    const updated = await updateProfileWholesaleService(targetUserId, {
+      b2b_status: "not_applied",
+      price_list_id: null,
+    });
+    await insertAuditLog({
+      actor_id: user.id,
+      action: "b2b.account.revoke",
+      target_type: "profile",
+      target_id: targetUserId,
+      previous_data: { b2b_status: profile.b2b_status, price_list_id: profile.price_list_id },
+      new_data: { b2b_status: "not_applied", price_list_id: null },
+    });
+    return updated;
+  }
+
+  if (action === "suspend") {
+    if (profile.b2b_status !== "approved") throw conflict("Only an active B2B account can be suspended.");
+    const updated = await updateProfileWholesaleService(targetUserId, { b2b_status: "suspended" });
+    await insertAuditLog({
+      actor_id: user.id,
+      action: "b2b.account.suspend",
+      target_type: "profile",
+      target_id: targetUserId,
+      previous_data: { b2b_status: profile.b2b_status },
+      new_data: { b2b_status: "suspended" },
+    });
+    return updated;
+  }
+
+  if (profile.b2b_status !== "suspended") throw conflict("Only a suspended B2B account can be reactivated.");
+  const list = profile.price_list_id ? await selectPriceListById(profile.price_list_id, user.accessToken) : null;
+  if (!list || !list.is_active || list.name !== "Sheet B2B (MMK)") {
+    throw conflict("The B2B price list is inactive. Activate Sheet B2B (MMK) before reactivating this account.");
+  }
+  const updated = await updateProfileWholesaleService(targetUserId, { b2b_status: "approved" });
+  await insertAuditLog({
+    actor_id: user.id,
+    action: "b2b.account.reactivate",
+    target_type: "profile",
+    target_id: targetUserId,
+    previous_data: { b2b_status: profile.b2b_status },
+    new_data: { b2b_status: "approved" },
+  });
+  return updated;
+}
+
 export async function adminListStaff(user: CurrentUser) {
   requireAdmin(user);
   return selectStaffProfiles();
@@ -2500,9 +2622,9 @@ async function resolveDefaultPriceListId(user: CurrentUser) {
   const lists = await selectPriceLists(user.accessToken);
   const standard =
     lists.find(
-      (list) => list.name === "B2B Wholesale (% off retail)" && list.is_active
+      (list) => list.name === "Wholesale (% off retail)" && list.is_active
     ) ??
-    lists.find((list) => list.name === "Sheet B2B (MMK)" && list.is_active) ??
+    lists.find((list) => list.name === "Sheet Wholesale (MMK)" && list.is_active) ??
     lists.find((list) => list.name === "Standard Wholesale" && list.is_active) ??
     lists.find((list) => list.is_active);
 
@@ -2535,7 +2657,7 @@ export async function adminUpdateWholesaleAccount(
 
   if (update.action === "grant") {
     if (!update.business_verified || update.business_name.trim().length < 2 || update.business_review_note.trim().length < 10) {
-      throw badRequest("Verify the business name, business contact and reseller purpose before granting B2B access.");
+      throw badRequest("Verify the business name, business contact and reseller purpose before granting wholesale access.");
     }
     // Four-eyes guard: an admin must not grant wholesale to their own
     // account, and admin accounts stay admin accounts.
@@ -2545,6 +2667,10 @@ export async function adminUpdateWholesaleAccount(
 
     if (profile.role === "admin") {
       throw conflict("Admin accounts cannot be converted to wholesale.");
+    }
+
+    if (profile.b2b_status === "approved" || profile.b2b_status === "suspended") {
+      throw conflict("Remove B2B account access before granting a Wholesale account.");
     }
 
     if (profile.wholesale_status !== "not_applied" && profile.business_verified_at) {
@@ -2648,7 +2774,7 @@ export async function adminUpdateWholesaleAccount(
   }
 
   if (update.action === "reactivate") {
-    if (!profile.business_verified_at) throw conflict("Verify this business again before reactivating B2B access.");
+    if (!profile.business_verified_at) throw conflict("Verify this business again before reactivating Wholesale access.");
     if (profile.wholesale_status !== "suspended") {
       throw conflict("Only a suspended wholesale account can be reactivated.");
     }

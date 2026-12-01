@@ -79,6 +79,7 @@ export function useSheetSync({ active, loadDashboardData, setMessage, setError }
         warnings?: string[];
         stockCorrections?: SheetSyncReport["stockCorrections"];
         summary?: { bySheet?: { sheet: string; products: number }[] };
+        b2b?: { synced?: number } | null;
         error?: string;
       } | null;
 
@@ -107,6 +108,7 @@ export function useSheetSync({ active, loadDashboardData, setMessage, setError }
         count: data?.count ?? 0,
         skippedCount,
         warnings: data?.warnings ?? [],
+        b2bSynced: data?.b2b?.synced,
         bySheet: data?.summary?.bySheet ?? [],
         stockCorrections,
       });

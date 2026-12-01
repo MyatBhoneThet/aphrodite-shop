@@ -74,6 +74,7 @@ export default function SheetSyncPanel({ isSyncing, autoSync, sheetSyncReport, o
             )}
             <p className="mt-3 text-sm text-zinc-600">
               {sheetSyncReport.skippedCount.toLocaleString()}  {a("source rows skipped.")} </p>
+            {sheetSyncReport.b2bSynced !== undefined && !sheetSyncReport.dryRun && <p className="mt-1 text-sm text-zinc-600">{a("B2B prices synced:")} {sheetSyncReport.b2bSynced.toLocaleString()}</p>}
             {sheetSyncReport.warnings.length > 0 && (
               <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
                 <p className="font-bold">{a("Sync warnings")}</p>

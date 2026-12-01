@@ -41,7 +41,10 @@ export function activePromotion(retailPrice: number, value: unknown, now = new D
   return { price: p.price, startsAt: p.startsAt ?? null, endsAt: p.endsAt ?? null };
 }
 
-export function effectiveProductPrice(product: Pick<Product, "price"> & { fullSpecs?: Product["fullSpecs"] }, now = new Date()) {
+export function effectiveProductPrice(product: Pick<Product, "price" | "customerPrice"> & { fullSpecs?: Product["fullSpecs"] }, now = new Date()) {
+  if (Number.isFinite(product.customerPrice) && (product.customerPrice ?? 0) > 0) {
+    return Math.round(product.customerPrice!);
+  }
   return activePromotion(product.price, product.fullSpecs?.promotion, now)?.price ?? product.price;
 }
 

@@ -203,6 +203,7 @@ export type SheetSyncReport = {
   count: number;
   skippedCount: number;
   warnings: string[];
+  b2bSynced?: number;
   bySheet: { sheet: string; products: number }[];
 };
 
@@ -229,6 +230,7 @@ export type AdminPanelId =
   | "support"
   | "ads"
   | "wholesale"
+  | "b2b"
   | "pricing"
   | "sync"
   | "staff"

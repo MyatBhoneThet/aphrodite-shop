@@ -7,6 +7,7 @@ import { adminLogout, authHeaders } from "../lib/client-auth";
 import { useCurrentUser } from "../lib/useCurrentUser";
 import { useAdminText } from "../lib/useAdminText";
 import ActivityPanel from "./ActivityPanel";
+import B2BAccountsPanel from "./B2BAccountsPanel";
 import AdminHeader from "./AdminHeader";
 import AdminOverviewPanel from "./AdminOverviewPanel";
 import AdminSidebar from "./AdminSidebar";
@@ -148,6 +149,7 @@ export default function AdminPage() {
         panel === "support" ||
         panel === "ads" ||
         panel === "wholesale" ||
+        panel === "b2b" ||
         panel === "pricing" ||
         panel === "sync" ||
         panel === "staff" ||
@@ -157,7 +159,7 @@ export default function AdminPage() {
         panel === "security"
       ) {
         const requested = panel === "cases" ? "queue" : panel;
-        const adminOnly = requested === "locations" || requested === "wholesale" || requested === "pricing" || requested === "staff" || requested === "feedback" || requested === "customers" || requested === "activity";
+        const adminOnly = requested === "locations" || requested === "wholesale" || requested === "b2b" || requested === "pricing" || requested === "staff" || requested === "feedback" || requested === "customers" || requested === "activity";
         setActivePanel(!isAdmin && adminOnly ? "dashboard" : requested);
       }
       if (isAdmin && panel === "products" && params.get("action") === "add") {
@@ -324,6 +326,8 @@ export default function AdminPage() {
           {activePanel === "ads" && <AdsPanel allowDelete={isAdmin} />}
 
           {isAdmin && activePanel === "wholesale" && <WholesalePanel />}
+
+          {isAdmin && activePanel === "b2b" && <B2BAccountsPanel />}
 
           {isAdmin && activePanel === "pricing" && <PricingPanel />}
 

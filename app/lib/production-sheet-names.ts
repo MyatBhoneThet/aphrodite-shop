@@ -25,6 +25,7 @@ export const sheetProductColumns: Record<ProductionSheetName, {
   "Used Laptops": {
     statusCode: "In-stk",
     stockStatus: "Status",
+    b2bPrice: "B2B Price update",
     wholesalePrice: "Wholesale Price (MMK)",
   },
   Accessories: compactProductColumns,

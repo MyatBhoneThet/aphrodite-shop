@@ -1,0 +1,97 @@
+Aphrodite Shop laptop photo sources
+
+The folders cover the Model values in New & Clearance Laptops and Used Laptop.
+Photo 1 is the cover. The same Strix gallery covers both spellings in the
+workbook. The numbered files are in upload order.
+
+Workbook model → folder and source
+
+ROG Zephyrus G16 (2025) → ASUS ROG Zephyrus G16 (2025)
+ASUS ROG GU605 gallery
+https://rog.asus.com/laptops/rog-zephyrus/rog-zephyrus-g16-2025-gu605/gallery/
+
+ROG-STRIX-G16 and ROG STRIX G16 → ASUS ROG Strix G16
+ASUS ROG 2025 G614 gallery
+https://rog.asus.com/laptops/rog-strix/rog-strix-g16-2025-g614/gallery/
+
+HYPERX-OMEN-16 → HP HyperX OMEN 16
+16-ap1000 chassis, shown in the 16-ap1022AX gallery
+https://support.hp.com/sg-en/document/ish_14487465-14487509-16
+https://www.advice.co.th/branch-u024/index.php/product/productdetail/A0182295
+
+HYPERX-OMEN-15 → HP HyperX OMEN 15
+15-ga0093TX gallery
+https://www.advice.co.th/branch-u061/index.php/product/productdetail/A0182302
+
+LEGION-5 → Lenovo Legion 5i Gen 10
+15IRX10 gallery. This chassis also covers the i7-13650HX configuration under LENOVO-LEGION-5.
+https://psref.lenovo.com/Product/Legion/Legion_5_15IRX10
+
+AERO-X16 → Gigabyte AERO X16
+Space Grey RTX 5070 gallery
+https://www.multitronic.fi/en/products/4621975
+
+LENOVO-LEGION-5 → Lenovo Legion 5
+Photos 1–4 show the Ryzen 7 250 15AHP11. Photos 5–8 show the Ryzen 7 260 15AHP10.
+The Intel i7-13650HX configuration uses the Lenovo Legion 5i Gen 10 folder.
+https://psref.lenovo.com/Product/Legion/Legion_5_15AHP11
+https://psref.lenovo.com/Product/Legion/Legion_5_15AHP10
+
+TUF-GAMING-A16 → ASUS TUF Gaming A16
+ASUS 2025 FA608 gallery
+https://www.asus.com/ph/laptops/for-gaming/tuf-gaming/asus-tuf-gaming-a16-2025/
+
+THINKPAD E14 G6 → Lenovo ThinkPad E14 Gen 6
+Lenovo Intel model gallery
+https://psref.lenovo.com/Product/ThinkPad/ThinkPad_E14_Gen_6_Intel
+
+OMNIBOOK-3 → HP OmniBook 3
+14-hv0000 chassis reference, shown in 14-hv0039AU retail photos. That SKU has an
+IPS display. HP lists OLED and IPS options for the same chassis.
+https://support.hp.com/gb-en/document/ish_13658106-13658234-16
+https://www.courts.com.sg/hp-14in-ips-ryzen-ai-5-430-16gb-512gb-win-11-omnibook-3-14-hv0039au-d6zb4pa-IP220330.html
+
+ZENBOOK-14 → ASUS Zenbook 14
+UM3406GA 32 GB / 1 TB gallery
+https://kakaku.com/item/K0001789115/
+
+TUF-GAMING-F16 → ASUS TUF Gaming F16
+ASUS 2025 FX608 gallery
+https://www.asus.com/laptops/for-gaming/tuf-gaming/asus-tuf-gaming-f16-2025/
+
+VICTUS-15 → HP Victus 15
+Mica Silver 15-fb3093dx gallery
+https://uae.microless.com/product/hp-victus-15-fb3093dx-gaming-laptop-15-6-fhd-ips-144hz-display-amd-ryzen-7-7445hs-16gb-ram-512gb-ssd-geforce-rtx-4050-6gb-english-keyboard-win11-mica-silver-bm4x8ua/
+
+MSI-THIN-A15 → MSI Thin A15
+Cosmos Gray B7VE-658TH gallery
+https://www.advice.co.th/branch-u063/index.php/product/productdetail/A0178751
+
+LOQ → Lenovo LOQ
+Lenovo LOQ Essential 15ARP10E gallery
+https://psref.lenovo.com/Detail/LOQ_15ARP10E?M=83S000ANBM
+
+IDEAPAD-SLIM-5 → Lenovo IdeaPad Slim 5
+Photos 1–4 show the Core Ultra 7 155H 16IMH9. Photos 5–8 show the Core Ultra 7
+355 16IPH11.
+https://psref.lenovo.com/Product/IdeaPad/IdeaPad_Slim_5_16IMH9
+https://psref.lenovo.com/Product/IdeaPad/IdeaPad_Slim_5_16IPH11
+
+IDEAPAD-SLIM-3 → Lenovo IdeaPad Slim 3
+Lenovo IdeaPad Slim 3 16ARP10 Luna Grey views from the PSREF gallery
+https://psref.lenovo.com/Detail/IdeaPad/IdeaPad_Slim_3_16ARP10?M=83K800F4TA
+
+MacBook Neo → MacBook Neo
+Workspace examples, plus a closed-lid view from Apple. The workbook CPU,
+display and graphics specs conflict with Apple's MacBook Neo specs.
+https://www.apple.com/newsroom/2026/03/say-hello-to-macbook-neo/
+https://www.apple.com/macbook-neo/specs/
+
+DELL XPS 15 → DELL XPS 15
+Workspace examples. The workbook specs conflict with the example model name,
+so the exact XPS 15 generation could not be verified from the workbook.
+
+DELL Latitude 3420 → DELL Latitude 3420 (Used)
+Latitude 3420 chassis reference photos. The photos show a retail sample.
+The five used units' cosmetic condition is unverified.
+https://www.panacompu.com/panama/en/product-information/dell-latitude-3420-laptop-14-intel-core-i7-1165g7-28ghz-8gb-ram-256gb-ssd-grey-spanish-keyboard-windows-10-pro

@@ -107,7 +107,7 @@ export default function CompanyPage() {
 
   if (status === "checking") return <Notice title="Loading" text="One moment while we open your account." />;
   if (!user) return <Notice title="Login to continue" text="Company details belong to your wholesale account." action={{ href: "/login", label: "Login" }} />;
-  if (user.role !== "wholesale") return <Notice title="Wholesale accounts only" text="This page is for approved wholesale (B2B) customers." action={{ href: "/", label: "Back to store" }} />;
+  if (user.role !== "wholesale") return <Notice title="Wholesale accounts only" text="This page is for approved wholesale customers." action={{ href: "/", label: "Back to store" }} />;
 
   const licence = company?.licence;
   const badge = licence ? STATUS_TEXT[licence.status] : null;

@@ -12,6 +12,8 @@ export type Product = {
   category: string;
   brand: string;
   price: number;
+  /** Viewer-specific unit price, set only by authenticated storefront APIs. */
+  customerPrice?: number;
   /** Legacy single wholesale price. No longer used for pricing (quantity
    *  tiers are authoritative) and never sent to non-admin clients. */
   wholesalePrice?: number;

@@ -247,6 +247,13 @@ export const wholesaleAccountUpdateSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+export const b2bAccountUpdateSchema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("grant") }),
+  z.object({ action: z.literal("revoke") }),
+  z.object({ action: z.literal("suspend") }),
+  z.object({ action: z.literal("reactivate") }),
+]);
+
 export const priceListInputSchema = z.object({
   name: z.string().trim().min(2, "Price list name is required.").max(120),
   description: z.string().trim().max(1000).optional().nullable(),
