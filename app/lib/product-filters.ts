@@ -45,6 +45,9 @@ export function filterAndSortProducts(
 
   return products
     .filter((product) => {
+      const price = effectiveProductPrice(product);
+      const priceRequested = (minimum !== null && Number.isFinite(minimum)) || (maximum !== null && Number.isFinite(maximum));
+      if (priceRequested && (!Number.isFinite(price) || price <= 0)) return false;
       if (
         Number.isFinite(minimum) &&
         minimum !== null &&
@@ -65,7 +68,7 @@ export function filterAndSortProducts(
         return false;
       }
 
-      if (filters.category !== "all" && product.category !== filters.category) {
+      if (filters.category !== "all" && catalogCategory(product.category).toLowerCase() !== catalogCategory(filters.category).toLowerCase()) {
         return false;
       }
 
@@ -73,16 +76,37 @@ export function filterAndSortProducts(
         return false;
       }
 
-      if (filters.brand !== "all" && product.brand !== filters.brand) {
+      if (filters.brand !== "all" && product.brand.trim().toLowerCase() !== filters.brand.trim().toLowerCase()) {
         return false;
       }
 
       return true;
     })
     .sort((left, right) => {
+      if (filters.sort === "price-asc" || filters.sort === "price-desc") {
+        const leftPriced = effectiveProductPrice(left) > 0, rightPriced = effectiveProductPrice(right) > 0;
+        if (leftPriced !== rightPriced) return leftPriced ? -1 : 1;
+      }
       if (filters.sort === "price-asc") return effectiveProductPrice(left) - effectiveProductPrice(right);
       if (filters.sort === "price-desc") return effectiveProductPrice(right) - effectiveProductPrice(left);
       if (filters.sort === "name") return left.name.localeCompare(right.name);
       return 0;
     });
+}
+
+
+export function catalogCategory(value: string) {
+  const key = value.trim().toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
+  const aliases: Record<string,string> = { "mobo":"Motherboard", "motherboard":"Motherboard", "pc ram":"RAM", "ram":"RAM", "mini pc":"Mini PC", "nuc":"Mini PC", "pc case":"PC Case", "case":"PC Case", "cpu cooler":"Cooling", "cpu fan":"Cooling", "pc fan":"Cooling", "cooling":"Cooling", "mouse pad":"Mouse pad", "laptop ram":"Laptop RAM" };
+  return aliases[key] ?? value.trim();
+}
+
+
+export function catalogBrands(products: Product[]) {
+  const brands = new Map<string,string>();
+  for (const product of products) {
+    const brand=product.brand.trim();
+    if (brand && !brands.has(brand.toLowerCase())) brands.set(brand.toLowerCase(),brand);
+  }
+  return [...brands.values()].sort((a,b)=>a.localeCompare(b));
 }

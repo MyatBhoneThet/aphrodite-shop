@@ -12,7 +12,6 @@ type CustomerRow = {
   full_name: string | null;
   phone: string | null;
   role: "normal" | "wholesale";
-  b2b_status?: "not_applied" | "approved" | "suspended";
   created_at: string;
   orderCount: number;
   totalSpent: number;
@@ -45,7 +44,7 @@ async function errorOf(response: Response, fallback: string) {
   return body?.error ?? fallback;
 }
 
-function CustomerDetail({ id, onBack }: { id: string; onBack: () => void }) {
+function CustomerDetail({ id, onBack, canManage, canViewOrders }: { id: string; onBack: () => void; canManage: boolean; canViewOrders: boolean }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -103,7 +102,6 @@ function CustomerDetail({ id, onBack }: { id: string; onBack: () => void }) {
             <p className="text-sm text-zinc-600">{profile.phone || "No phone on the account"}</p>
           </div>
           {profile.role === "wholesale" && <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-800">Wholesale</span>}
-          {profile.b2b_status === "approved" && <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">B2B</span>}
         </div>
         <div className="mt-4 grid grid-cols-3 gap-3 text-center">
           <div className="rounded-xl bg-zinc-50 p-3"><p className="text-xs font-semibold text-zinc-500">Orders</p><p className="text-xl font-black">{detail.orders.length}</p></div>
@@ -134,14 +132,14 @@ function CustomerDetail({ id, onBack }: { id: string; onBack: () => void }) {
                 </div>
                 <span className={`rounded-full px-3 py-1 text-xs font-bold capitalize ${STATUS_STYLE[order.status] ?? "bg-zinc-100"}`}>{order.status}</span>
                 <p className="ml-auto font-black">{formatCurrency(order.total_amount)}</p>
-                <a href={`/admin/slip/${order.id}`} target="_blank" rel="noreferrer" className="rounded-full border px-3 py-1.5 text-xs font-semibold hover:border-red-500 hover:text-red-600">Packing slip</a>
+                {canViewOrders && <a href={`/admin/slip/${order.id}`} target="_blank" rel="noreferrer" className="rounded-full border px-3 py-1.5 text-xs font-semibold hover:border-red-500 hover:text-red-600">Packing slip</a>}
               </li>
             ))}
           </ul>
         )}
       </section>
 
-      <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-zinc-100 sm:p-6">
+      {canManage && <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-zinc-100 sm:p-6">
         <h3 className="font-bold">Private notes</h3>
         <p className="text-xs text-zinc-500">Only admins can see these. The customer never does.</p>
         {detail.notesAvailable ? (
@@ -166,12 +164,12 @@ function CustomerDetail({ id, onBack }: { id: string; onBack: () => void }) {
         ) : (
           <p className="mt-3 rounded-xl bg-amber-50 p-4 text-sm font-semibold text-amber-800">Notes are not set up yet. Run supabase/migrations/2026-10-09-customer-notes.sql in the Supabase SQL Editor.</p>
         )}
-      </section>
+      </section>}
     </div>
   );
 }
 
-export default function CustomersPanel() {
+export default function CustomersPanel({ canManage, canViewOrders }: { canManage: boolean; canViewOrders: boolean }) {
   const [search, setSearch] = useState("");
   const debounced = useDebouncedValue(search, 300);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
@@ -207,7 +205,7 @@ export default function CustomersPanel() {
     return () => window.clearTimeout(timer);
   }, [debounced, load]);
 
-  if (openId) return <div className="mt-6"><CustomerDetail id={openId} onBack={() => setOpenId(null)} /></div>;
+  if (openId) return <div className="mt-6"><CustomerDetail id={openId} canManage={canManage} canViewOrders={canViewOrders} onBack={() => setOpenId(null)} /></div>;
 
   return (
     <section className="mt-6 rounded-2xl bg-white shadow-sm ring-1 ring-zinc-100">
@@ -228,7 +226,7 @@ export default function CustomersPanel() {
           <li key={customer.id}>
             <button type="button" onClick={() => setOpenId(customer.id)} className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 px-5 py-4 text-left transition hover:bg-zinc-50">
               <span className="min-w-[12rem] flex-1">
-                <span className="block break-words font-semibold">{customer.full_name || "Unnamed customer"}{customer.role === "wholesale" && <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-bold text-violet-800">Wholesale</span>}{customer.b2b_status === "approved" && <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-800">B2B</span>}</span>
+                <span className="block break-words font-semibold">{customer.full_name || "Unnamed customer"}{customer.role === "wholesale" && <span className="ml-2 rounded-full bg-violet-100 px-2 py-0.5 text-xs font-bold text-violet-800">Wholesale</span>}</span>
                 <span className="block break-all text-xs text-zinc-500">{customer.email}{customer.phone ? ` · ${customer.phone}` : ""}</span>
               </span>
               <span className="text-sm"><span className="font-bold">{customer.orderCount}</span> <span className="text-zinc-500">orders</span></span>

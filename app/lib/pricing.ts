@@ -132,7 +132,6 @@ export function priceLine({
   tiers,
   percentBands = [],
   productId,
-  tierLabel = "Wholesale tier",
   now = new Date(),
 }: {
   retailPrice: number;
@@ -145,8 +144,6 @@ export function priceLine({
   percentBands?: PercentBand[];
   /** Required to resolve per-product percentage overrides. */
   productId?: number;
-  /** Customer-facing name for a qualifying fixed price. */
-  tierLabel?: string;
   now?: Date;
 }): PricingResult {
   const safeQuantity = Math.max(1, Math.floor(quantity));
@@ -175,7 +172,7 @@ export function priceLine({
   const label = promotional
     ? "Promotional price"
     : applied
-    ? `${tierLabel}: ${applied.min_quantity}+ units`
+    ? `Wholesale tier: ${applied.min_quantity}+ units`
     : wholesaleEligible
     ? "Retail price — quantity below wholesale tier"
     : "Retail price";
@@ -207,7 +204,6 @@ export type WholesaleProfileFields = {
   wholesale_status: string;
   price_list_id: string | null;
   business_verified_at?: string | null;
-  b2b_status?: string | null;
 };
 
 /** Single source of truth for "does this account get wholesale prices?".
@@ -215,9 +211,4 @@ export type WholesaleProfileFields = {
  *  cached in the browser. */
 export function isWholesaleApproved(profile: WholesaleProfileFields) {
   return profile.role === "wholesale" && profile.wholesale_status === "approved" && Boolean(profile.price_list_id) && Boolean(profile.business_verified_at);
-}
-
-/** B2B pricing is a separate, admin-managed account category. */
-export function isB2BApproved(profile: WholesaleProfileFields) {
-  return profile.role === "normal" && profile.b2b_status === "approved" && Boolean(profile.price_list_id);
 }

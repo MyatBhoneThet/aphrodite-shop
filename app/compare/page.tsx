@@ -10,7 +10,6 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import BrandLogo from "../components/BrandLogo";
 import type { Product } from "../data/products";
-import { CATALOG_SECTION_DETAILS } from "../lib/catalog";
 import {
   buildCompareRows,
   COMPARE_LIMIT,
@@ -31,11 +30,11 @@ type CompareProduct = Product & {
 };
 
 // `lower` is spelled out rather than derived with toLowerCase(), which would
-// render the headline as "Compare pc components" and lowercase PC.
+// render the headline as "Compare pc parts" and mangle the proper noun.
 const FAMILY_TABS: { id: ProductFamily; label: string; lower: string }[] = [
-  { id: "laptop", label: CATALOG_SECTION_DETAILS.Laptops.title, lower: "laptops" },
-  { id: "pc_part", label: CATALOG_SECTION_DETAILS["PC Parts"].title, lower: "PC components" },
-  { id: "accessory", label: CATALOG_SECTION_DETAILS.Accessories.title, lower: "accessories" },
+  { id: "laptop", label: "Laptops", lower: "laptops" },
+  { id: "pc_part", label: "PC Parts", lower: "PC parts" },
+  { id: "accessory", label: "Accessories", lower: "accessories" },
 ];
 
 function parseIds(value: string | null) {
@@ -79,7 +78,7 @@ function ComparePageContent() {
         // request only ever returned the first 24 products, which is why most
         // laptops could never be selected.
         const loaded: CompareProduct[] = [];
-        for (let offset = 0; !cancelled; offset += 100) {
+        for (let offset = 0; offset < 2_000; offset += 100) {
           const params = new URLSearchParams({
             limit: "100",
             offset: String(offset),
@@ -265,7 +264,7 @@ function ComparePageContent() {
                     : "text-zinc-300 hover:text-white"
                 }`}
               >
-                {text(tab.label)}
+                {tab.label}
               </button>
             ))}
           </div>

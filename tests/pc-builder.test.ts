@@ -107,6 +107,18 @@ describe("PC Build Planner", () => {
     expect(plans[0].missing).toContain("Memory");
     expect(plans[0].parts.some((item) => item.product.id === 60)).toBe(false);
   });
+  it("searches another CPU/board platform when RAM for the first platform is unavailable", () => {
+    const alternatives = completeCatalog.filter(p => p.category !== "RAM").concat([
+      part(71,"CPU","Ryzen 5 5600 AM4",11000),
+      part(72,"Mobo","B550 AM4 DDR4",6000),
+      part(73,"RAM","16GB DDR4",3000),
+      part(74,"CPU Cooler","CPU cooler AM4",2000),
+    ]);
+    const plans=generatePcBuilds(alternatives,{minimumBudget:50000,maximumBudget:60000,purpose:"gaming"});
+    expect(plans.some(plan => plan.missing.length===0)).toBe(true);
+    expect(plans[0].parts.find(p=>p.kind==="cpu")?.product.id).toBe(71);
+  });
+
 });
 
 describe("custom PC compatibility", () => {

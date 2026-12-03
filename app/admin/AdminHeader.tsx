@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { adminNavigation } from "./admin-navigation";
 import LanguageSwitcher from "../components/LanguageSwitcher";
 import { formatCurrency } from "../lib/format";
 import { useLanguage } from "../lib/language";
@@ -11,7 +12,7 @@ import type { AdminPanelId } from "./types";
 type Props = {
   activePanel: AdminPanelId;
   setActivePanel: (panel: AdminPanelId) => void;
-  isAdmin: boolean;
+  canAccessPanel: (panel: AdminPanelId) => boolean;
   search: string;
   setSearch: (value: string) => void;
   newOrders: ReturnType<typeof useNewOrderAlerts>;
@@ -24,7 +25,7 @@ type Props = {
 export default function AdminHeader({
   activePanel,
   setActivePanel,
-  isAdmin,
+  canAccessPanel,
   search,
   setSearch,
   newOrders,
@@ -48,7 +49,7 @@ export default function AdminHeader({
           <div className="flex flex-wrap items-center gap-2">
             <LanguageSwitcher />
 
-            <button
+            {canAccessPanel("orders") && <button
               type="button"
               onClick={newOrders.toggleSound}
               aria-pressed={newOrders.soundOn}
@@ -56,7 +57,7 @@ export default function AdminHeader({
               className={`rounded-full border px-3 py-1.5 text-xs font-semibold ${newOrders.soundOn ? "border-emerald-300 bg-emerald-50 text-emerald-800" : ""}`}
             >
               {newOrders.soundOn ? "🔔 " : "🔕 "}{a("Order alert sound")}
-            </button>
+            </button>}
 
             <button
               onClick={loadDashboardData}
@@ -76,7 +77,7 @@ export default function AdminHeader({
         </div>
       </header>
 
-      {newOrders.count > 0 && (
+      {canAccessPanel("orders") && newOrders.count > 0 && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-4 py-3 text-sm">
           <p className="font-bold text-red-800">
             🔔 {newOrders.count}{newOrders.capped ? "+" : ""} {newOrders.count === 1 ? a("new order") : a("new orders")}
@@ -95,22 +96,17 @@ export default function AdminHeader({
         <label className="block text-sm font-semibold">
           {t("admin.manage")}
           <select value={activePanel} onChange={(event) => setActivePanel(event.target.value as typeof activePanel)} className="mt-2 w-full rounded-xl border bg-white px-3 py-3">
-            {([
-              ["dashboard", "admin.overview"], ["products", "admin.products"],
-              ["orders", "admin.purchases"], ["queue", "admin.queue"],
-              ...(isAdmin ? [["locations", "admin.locations"]] as const : []), ["support", "admin.liveChat"],
-              ["ads", "admin.homepageAds"],
-              ...(isAdmin ? [["wholesale", "admin.wholesale"], ["pricing", "admin.priceLists"]] as const : []),
-              ["sync", "admin.sheetSync"],
-            ] as const).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}
-            {isAdmin && <option value="customers">{a("Customers")}</option>}
-            {isAdmin && <option value="feedback">{a("Customer feedback")}</option>}
-            {isAdmin && <option value="activity">{a("Activity log")}</option>}
-            <option value="security">{a("Security")}</option>
-            {isAdmin && <option value="staff">{a("Staff access")}</option>}
+            {!canAccessPanel(activePanel) && <option value={activePanel}>No work areas assigned</option>}
+            {adminNavigation.flatMap(({ panels }) => [...panels])
+              .filter(({ id }) => canAccessPanel(id))
+              .map(panel => (
+                <option key={panel.id} value={panel.id}>
+                  {"translation" in panel ? t(panel.translation) : a(panel.label)}
+                </option>
+              ))}
           </select>
         </label>
-        <input aria-label={a("Search admin products and orders")} placeholder={a("Search")} value={search} onChange={(event) => setSearch(event.target.value)} className="w-full rounded-xl border px-3 py-3" />
+        {(canAccessPanel("products") || canAccessPanel("orders")) && <input aria-label={a("Search admin products and orders")} placeholder={a("Search")} value={search} onChange={(event) => setSearch(event.target.value)} className="w-full rounded-xl border px-3 py-3" />}
         <Link href="/" className="inline-flex min-h-11 items-center text-sm font-semibold text-red-700">{t("admin.backToStore")}</Link>
       </nav>
     </>

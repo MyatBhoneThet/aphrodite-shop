@@ -3,8 +3,7 @@
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { useEffect, useState } from "react";
 import type { Product } from "../data/products";
-import { belongsToCatalogSection, CATALOG_SECTION_DETAILS } from "../lib/catalog";
-import { isLaptopSheet, productionSheetNames, productionSheetTitle, sheetProductColumns } from "../lib/production-sheet-names";
+import { belongsToCatalogSection } from "../lib/catalog";
 import { useAdminText } from "../lib/useAdminText";
 import ProductCatalogList from "./ProductCatalogList";
 import ProductPhotoUploader from "./ProductPhotoUploader";
@@ -77,13 +76,10 @@ export default function ProductsPanel({
     return () => controller.abort();
   }, [catalogVersion]);
 
-  const isNewLaptop = !productForm.id && isLaptopSheet(productForm.sourceSheet);
-  const columns = sheetProductColumns[productForm.sourceSheet];
-  const showSheetWholesalePrice = !productForm.id && Boolean(columns.wholesalePrice);
   const categoryOptions = categoriesForSheet(allProducts, productForm.sourceSheet);
   // A category typed by hand, or one the list does not know yet, uses the text box.
   const typesCategory =
-    !isLaptopSheet(productForm.sourceSheet) &&
+    productForm.sourceSheet !== "Laptops" &&
     (isNewCategory ||
       (productForm.category !== "" && !categoryOptions.includes(productForm.category)));
 
@@ -170,9 +166,9 @@ export default function ProductsPanel({
                   }}
                   className="w-full rounded-xl border px-4 py-3 outline-none focus:border-red-500"
                 >
-                  {productionSheetNames.map((sheet) => (
-                    <option key={sheet} value={sheet}>{productionSheetTitle(sheet)}</option>
-                  ))}
+                  <option value="Laptops">{a("Laptops")}</option>
+                  <option value="Accessories">{a("Accessories")}</option>
+                  <option value="PC Parts">{a("PC Parts")}</option>
                 </select>
                 <p className="mt-1 text-xs text-zinc-500">
                    {a("The product is added as a new row in this tab, then shown on the website.")} </p>
@@ -193,15 +189,14 @@ export default function ProductsPanel({
                         ? {
                             ...productForm,
                             sourceSheet,
-                            type: isLaptopSheet(sourceSheet) ? "laptop" : "accessory",
+                            type: sourceSheet === "Laptops" ? "laptop" : "accessory",
                           }
                         : switchSheetTab(productForm, sourceSheet)
                     );
                   }}
                   className="w-full rounded-xl border px-4 py-3 outline-none focus:border-red-500"
                 >
-                  <option value="Laptops">{a("New & Clearance Laptops")}</option>
-                  <option value="Used Laptops">{a("Used Laptops")}</option>
+                  <option value="Laptops">{a("Laptop")}</option>
                   <option value="Accessories">{a("Accessory")}</option>
                   <option value="PC Parts">{a("PC Part")}</option>
                 </select>
@@ -226,38 +221,6 @@ export default function ProductsPanel({
               </div>
             </div>
 
-            {isNewLaptop && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="text-sm font-semibold">
-                  {a("Laptop Code")}
-                  <input
-                    name="code"
-                    value={productForm.code}
-                    onChange={(event) => setProductForm({ ...productForm, code: event.target.value })}
-                    aria-describedby="laptop-unit-help"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="mt-1 w-full rounded-xl border px-4 py-3 font-normal outline-none focus:border-red-500"
-                  />
-                </label>
-                <label className="text-sm font-semibold">
-                  {a("Serial Number (SN)")}
-                  <input
-                    name="serialNumber"
-                    value={productForm.serialNumber}
-                    onChange={(event) => setProductForm({ ...productForm, serialNumber: event.target.value })}
-                    aria-describedby="laptop-unit-help"
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="mt-1 w-full rounded-xl border px-4 py-3 font-normal outline-none focus:border-red-500"
-                  />
-                </label>
-                <p id="laptop-unit-help" className="text-xs text-zinc-500 sm:col-span-2">
-                  {a("Both identifiers are required when adding a laptop to Google Sheets.")}
-                </p>
-              </div>
-            )}
-
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-sm font-semibold">
@@ -280,7 +243,7 @@ export default function ProductsPanel({
                    {a("Category")} </label>
                 <select
                   value={typesCategory ? "__new__" : productForm.category}
-                  disabled={isLaptopSheet(productForm.sourceSheet)}
+                  disabled={productForm.sourceSheet === "Laptops"}
                   onChange={(event) => {
                     const isNew = event.target.value === "__new__";
                     setIsNewCategory(isNew);
@@ -291,13 +254,13 @@ export default function ProductsPanel({
                   }}
                   className="w-full rounded-xl border px-4 py-3 outline-none focus:border-red-500 disabled:bg-zinc-100"
                 >
-                  {!isLaptopSheet(productForm.sourceSheet) && (
+                  {productForm.sourceSheet !== "Laptops" && (
                     <option value="">{a("Choose a category")}</option>
                   )}
                   {categoryOptions.map((category) => (
                     <option key={category} value={category}>{category}</option>
                   ))}
-                  {!isLaptopSheet(productForm.sourceSheet) && (
+                  {productForm.sourceSheet !== "Laptops" && (
                     <option value="__new__">{a("+ New category…")}</option>
                   )}
                 </select>
@@ -335,35 +298,7 @@ export default function ProductsPanel({
                 />
               </div>
 
-              {showSheetWholesalePrice && (
-                <label className="text-sm font-semibold">
-                  {a("Wholesale Price (optional)")}
-                  <input
-                    name="sheetWholesalePrice"
-                    type="number"
-                    min={0}
-                    value={productForm.sheetWholesalePrice}
-                    onChange={(event) => setProductForm({ ...productForm, sheetWholesalePrice: event.target.value })}
-                    className="mt-1 w-full rounded-xl border px-4 py-3 font-normal outline-none focus:border-red-500"
-                  />
-                </label>
-              )}
-
-              {!productForm.id && columns.b2bPrice && (
-                <label className="text-sm font-semibold">
-                  {a("B2B Price (optional)")}
-                  <input
-                    name="b2bPrice"
-                    type="number"
-                    min={0}
-                    value={productForm.b2bPrice}
-                    onChange={(event) => setProductForm({ ...productForm, b2bPrice: event.target.value })}
-                    className="mt-1 w-full rounded-xl border px-4 py-3 font-normal outline-none focus:border-red-500"
-                  />
-                </label>
-              )}
-
-              {isAdmin && !showSheetWholesalePrice && <div>
+              {isAdmin && <div>
                 <label className="mb-1 block text-sm font-semibold">
                    {a("Wholesale Price (legacy)")} </label>
                 <input
@@ -384,13 +319,11 @@ export default function ProductsPanel({
             </div>
 
             <div>
-              <label htmlFor="product-stock-quantity" className="mb-1 block text-sm font-semibold">
+              <label className="mb-1 block text-sm font-semibold">
                  {a("Stock Quantity")} </label>
               <input
-                id="product-stock-quantity"
                 type="number"
                 min={0}
-                aria-describedby="product-stock-help"
                 value={productForm.stockQuantity}
                 onChange={(event) =>
                   setProductForm({
@@ -399,43 +332,11 @@ export default function ProductsPanel({
                   })
                 }
                 className="w-full rounded-xl border px-4 py-3 outline-none focus:border-red-500"
-                placeholder="1"
+                placeholder="100"
               />
-              <p id="product-stock-help" className="mt-1 text-xs text-zinc-500">
-                {isNewLaptop
-                  ? a("For a laptop added to Google Sheets, enter 1 for available or 0 for out of stock.")
-                  : a("Authoritative inventory for checkout. The In/Out of Stock label follows this number automatically. For products from the Google Sheet, a new number is also written to the sheet.")}
-              </p>
+              <p className="mt-1 text-xs text-zinc-400">
+                 {a("Authoritative inventory for checkout. The In/Out of Stock label follows this number automatically. For products from the Google Sheet, a new number is also written to the sheet.")} </p>
             </div>
-
-            {!productForm.id && (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="text-sm font-semibold">
-                  {a(columns.statusCode)}
-                  <input
-                    name="statusCode"
-                    value={productForm.statusCode}
-                    onChange={(event) => setProductForm({ ...productForm, statusCode: event.target.value })}
-                    pattern="\S+"
-                    placeholder="N"
-                    aria-describedby="sheet-status-code-help"
-                    className="mt-1 w-full rounded-xl border px-4 py-3 font-normal outline-none focus:border-red-500"
-                  />
-                  <span id="sheet-status-code-help" className="mt-1 block text-xs font-normal text-zinc-500">
-                    {a("Enter one word or code, such as N or P.")}
-                  </span>
-                </label>
-                <label className="text-sm font-semibold">
-                  {a(columns.stockStatus)}
-                  <input
-                    name="stockStatus"
-                    value={productForm.stockStatus}
-                    onChange={(event) => setProductForm({ ...productForm, stockStatus: event.target.value })}
-                    className="mt-1 w-full rounded-xl border px-4 py-3 font-normal outline-none focus:border-red-500"
-                  />
-                </label>
-              </div>
-            )}
 
             <ProductPhotoUploader
               key={productForm.id ?? "new"}
@@ -549,7 +450,7 @@ export default function ProductsPanel({
                 onClick={() => setView(section)}
                 className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold ${view === section ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 text-zinc-700 hover:bg-zinc-100"}`}
               >
-                {a(section === "All Products" ? section : CATALOG_SECTION_DETAILS[section].title)}
+                {a(section)}
                 {catalog?.products && (
                   <span className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${view === section ? "bg-white/15" : "bg-zinc-100"}`}>
                     {productsForView(section).length.toLocaleString()}

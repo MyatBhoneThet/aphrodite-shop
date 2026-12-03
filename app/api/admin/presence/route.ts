@@ -1,3 +1,4 @@
+import { requireBackoffice } from "@/app/lib/supabase";
 import { NextResponse, type NextRequest } from "next/server";
 import { authenticate, getAdminPresence, setAdminPresence } from "@/app/lib/backend";
 import { handleRouteError } from "@/app/lib/errors";
@@ -8,7 +9,7 @@ export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
   try {
-    await authenticate(request);
+    requireBackoffice(await authenticate(request), "support");
     return NextResponse.json({ presence: await getAdminPresence() });
   } catch (error) {
     return handleRouteError("admin.presence.get", error);

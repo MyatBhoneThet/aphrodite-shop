@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isApproximatelyInMyanmar, isApproximatelyInYangon, isMyanmarCountry, normalizeMyanmarRegion, normalizeYangonTownship } from "../app/lib/delivery-country";
+import { savedAddressInputSchema } from "../app/lib/address-book";
 import { orderInputSchema } from "../app/lib/validation";
 
 describe("Myanmar delivery checks", () => {
@@ -52,8 +53,25 @@ describe("Myanmar delivery checks", () => {
     expect(orderInputSchema.safeParse({ ...checkout, delivery_location: pin }).success).toBe(false);
     expect(orderInputSchema.safeParse({ ...checkout, delivery_location: { ...pin, accuracy_m: 20 } }).success).toBe(false);
   });
-  it("allows a written Myanmar address for staff verification without GPS", () => {
-    expect(orderInputSchema.safeParse({ ...checkout, delivery_location_consent: false, delivery_location: null }).success).toBe(true);
+  it("accepts a written Yangon recipient address without coordinates", () => {
+    const { shipping_address, ...details } = checkout;
+    const parsed = orderInputSchema.parse({
+      ...details,
+      shipping_address_line1: shipping_address,
+      shipping_city: "Bahan",
+    });
+    expect(parsed.shipping_city).toBe("Bahan");
+    expect(parsed.delivery_location_consent).toBe(false);
+    expect(parsed.delivery_location).toBeUndefined();
+  });
+  it("saves a written address without coordinates and rejects an incomplete pin", () => {
+    const address = {
+      label: "Home", recipient_name: "Recipient", phone: "09123456789",
+      address_line1: "123 Test Road", township: "Bahan",
+    };
+    expect(savedAddressInputSchema.parse(address)).toMatchObject({ latitude: null, longitude: null });
+    expect(savedAddressInputSchema.safeParse({ ...address, latitude: 16.8661 }).success).toBe(false);
+    expect(savedAddressInputSchema.safeParse({ ...address, accuracy_m: 50 }).success).toBe(false);
   });
   it("rejects invalid coordinate values", () => {
     for (const latitude of [NaN, Infinity, -91, 91]) {

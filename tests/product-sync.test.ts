@@ -1,11 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { NextRequest } from "next/server";
-
-vi.mock("../app/lib/sheet-photo-sync", () => ({ syncSheetPhotos: vi.fn() }));
-vi.mock("../app/lib/backend", () => ({
-  authenticate: vi.fn(async () => ({ id: "admin-1", role: "admin" })),
-}));
-vi.mock("../app/lib/admin-audit", () => ({ recordAdminAction: vi.fn() }));
 
 vi.mock("../app/lib/google-sheets", async (importOriginal) => {
   const original = await importOriginal<typeof import("../app/lib/google-sheets")>();
@@ -21,7 +14,6 @@ vi.mock("../app/lib/supabase", async (importOriginal) => {
   const original = await importOriginal<typeof import("../app/lib/supabase")>();
   return {
     ...original,
-    hasSheetPhotoSchema: vi.fn(),
     previewStockCorrections: vi.fn(),
     upsertProductionProducts: vi.fn(),
     syncSheetWholesale: vi.fn(),
@@ -31,7 +23,6 @@ vi.mock("../app/lib/supabase", async (importOriginal) => {
 });
 
 import { fetchProductsSheet, writePendingLaptopUnits } from "../app/lib/google-sheets";
-import { POST as postAdminSync } from "../app/api/admin/sync-products/route";
 import {
   autoSyncIntervalMinutes,
   autoSyncStatus,
@@ -40,10 +31,8 @@ import {
   runProductSync,
 } from "../app/lib/product-sync";
 import { withSheetStockLock } from "../app/lib/sheet-stock-lock";
-import { syncSheetPhotos } from "../app/lib/sheet-photo-sync";
 import {
   archiveRemovedProducts,
-  hasSheetPhotoSchema,
   previewStockCorrections,
   syncSheetWholesale,
   selectPendingLaptopSheetUnits,
@@ -64,7 +53,6 @@ beforeEach(() => {
   // Fresh automatic-sync memory for every test.
   delete (globalThis as Record<string, unknown>).__aphroditeProductAutoSync;
   vi.mocked(fetchProductsSheet).mockReset().mockResolvedValue(sheet(2));
-  vi.mocked(hasSheetPhotoSchema).mockReset().mockResolvedValue(true);
   vi.mocked(previewStockCorrections)
     .mockReset()
     .mockResolvedValue({ aboveSheet: [], removedFromSheet: [], heldBack: [] });
@@ -72,32 +60,9 @@ beforeEach(() => {
   vi.mocked(archiveRemovedProducts).mockReset().mockResolvedValue(undefined as never);
   vi.mocked(selectPendingLaptopSheetUnits).mockReset().mockResolvedValue([]);
   vi.mocked(writePendingLaptopUnits).mockReset().mockResolvedValue(undefined);
-  vi.mocked(syncSheetPhotos).mockReset().mockResolvedValue({ changed: 0, warnings: [] });
 });
 
 describe("automatic sync", () => {
-  it("keeps inventory sync available before the photo migration and backfills model keys after it", async () => {
-    vi.mocked(hasSheetPhotoSchema).mockResolvedValue(false);
-
-    const response = await postAdminSync(new NextRequest("http://localhost:3000/api/admin/sync-products", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dryRun: false }),
-    }));
-    expect(response.status).toBe(200);
-    const manual = await response.json();
-    expect(manual).toMatchObject({ ok: true, count: 1 });
-    expect(manual.warnings).toContainEqual(expect.stringContaining("20261130000000_sheet_model_photos.sql"));
-    expect(upsertProductionProducts).toHaveBeenCalledWith(expect.any(Array), { includeSheetPhotoModel: false });
-    expect(syncSheetPhotos).not.toHaveBeenCalled();
-
-    expect((await runAutomaticProductSync()).lastResult).toBe("unchanged");
-    vi.mocked(hasSheetPhotoSchema).mockResolvedValue(true);
-    expect((await runAutomaticProductSync()).lastResult).toBe("synced");
-    expect(upsertProductionProducts).toHaveBeenLastCalledWith(expect.any(Array), { includeSheetPhotoModel: true });
-    expect(syncSheetPhotos).toHaveBeenCalledTimes(1);
-  });
-
   it("retries reserved serial write-backs even when the sheet fingerprint has not changed", async () => {
     await runAutomaticProductSync();
     const pending = [{ key: "unit-1", code: "JET444", serialNumber: "MOCK-SN-020", row: 21, quantity: 0, pending_quantity: 0 }];
@@ -144,17 +109,6 @@ describe("automatic sync", () => {
 
     expect(status.lastResult).toBe("synced");
     expect(upsertProductionProducts).toHaveBeenCalledTimes(2);
-  });
-
-  it("retries a photo warning and saves photo-only changes even when inventory is unchanged", async () => {
-    const warning = "Photo row 3, column D could not be imported.";
-    vi.mocked(syncSheetPhotos).mockResolvedValueOnce({ changed: 0, warnings: [warning] });
-    vi.mocked(syncSheetPhotos).mockResolvedValueOnce({ changed: 1, warnings: [] });
-    expect(await runAutomaticProductSync()).toMatchObject({ lastResult: "synced", photoWarnings: [warning] });
-    expect(await runAutomaticProductSync()).toMatchObject({ lastResult: "synced", photoWarnings: [] });
-    expect(await runAutomaticProductSync()).toMatchObject({ lastResult: "unchanged", photoWarnings: [] });
-    expect(upsertProductionProducts).toHaveBeenCalledTimes(1);
-    expect(syncSheetPhotos).toHaveBeenCalledTimes(3);
   });
 
   it("reports a failure and retries the same sheet on the next check", async () => {

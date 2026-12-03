@@ -1,52 +1,44 @@
 import type { NextResponse } from "next/server";
-import {
-  ADMIN_SESSION_COOKIE,
-  ADMIN_SESSION_MAX_AGE_SECONDS,
-} from "./admin-session";
-import {
-  USER_SESSION_COOKIE,
-  USER_SESSION_MAX_AGE_SECONDS,
-} from "./user-session";
+import { ADMIN_SESSION_COOKIE, ADMIN_SESSION_MAX_AGE_SECONDS } from "./admin-session";
+import { USER_SESSION_COOKIE, USER_SESSION_MAX_AGE_SECONDS } from "./user-session";
 
-/**
- * Writes the httpOnly session cookies for a freshly signed-in account.
- *
- * Shared by every route that can create a session (password login, Google
- * sign-in) so they cannot drift apart on the flags that matter: the access
- * token is httpOnly (never readable by client JS, so an XSS payload cannot
- * steal it), secure in production, and SameSite=Lax.
- *
- * Back-office users also get the admin-area cookie, exactly as
- * /api/admin/login does, so
- * signing in once is enough to reach /admin. The role comes from the
- * profiles table server-side -- never from the request.
- */
-export function setSessionCookies(
-  response: NextResponse,
-  accessToken: string,
-  { isBackoffice }: { isBackoffice: boolean }
-) {
-  const shared = {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
-    path: "/",
-  };
+export const SESSION_REFRESH_COOKIE = "aphrodite_refresh";
+export const ACCESS_TOKEN_MAX_AGE_SECONDS = 60 * 60;
 
-  // The two cookies carry the same token, so a back-office account gets the
-  // shorter admin lifetime on both; otherwise the customer cookie would keep
-  // the admin signed in for days.
-  response.cookies.set(USER_SESSION_COOKIE, accessToken, {
-    ...shared,
-    maxAge: isBackoffice ? ADMIN_SESSION_MAX_AGE_SECONDS : USER_SESSION_MAX_AGE_SECONDS,
-  });
+export type SessionTokens = { access_token: string; refresh_token?: string; expires_in?: number };
 
+type SessionCookies = {
+  set(name: string, value: string, options: {
+    httpOnly: boolean; secure: boolean; sameSite: "lax" | "strict"; path: string; maxAge: number;
+  }): unknown;
+  delete(name: string): unknown;
+};
+
+export function writeSessionCookies(cookies: SessionCookies, session: SessionTokens, { isBackoffice }: { isBackoffice: boolean }) {
+  const flags = { httpOnly: true, secure: process.env.NODE_ENV === "production", path: "/" };
+  const accessAge = Math.min(ACCESS_TOKEN_MAX_AGE_SECONDS, session.expires_in ?? ACCESS_TOKEN_MAX_AGE_SECONDS);
+  cookies.set(USER_SESSION_COOKIE, session.access_token, { ...flags, sameSite: "lax", maxAge: accessAge });
   if (isBackoffice) {
-    response.cookies.set(ADMIN_SESSION_COOKIE, accessToken, {
-      ...shared,
-      maxAge: ADMIN_SESSION_MAX_AGE_SECONDS,
-    });
+    cookies.set(ADMIN_SESSION_COOKIE, session.access_token, { ...flags, sameSite: "lax", maxAge: accessAge });
+  } else {
+    cookies.delete(ADMIN_SESSION_COOKIE);
   }
 
+  if (session.refresh_token) {
+    cookies.set(SESSION_REFRESH_COOKIE, session.refresh_token, {
+      ...flags, sameSite: "strict",
+      maxAge: isBackoffice ? ADMIN_SESSION_MAX_AGE_SECONDS : USER_SESSION_MAX_AGE_SECONDS,
+    });
+  } else {
+    cookies.delete(SESSION_REFRESH_COOKIE);
+  }
+}
+
+export function setSessionCookies(response: NextResponse, session: SessionTokens, options: { isBackoffice: boolean }) {
+  writeSessionCookies(response.cookies, session, options);
   return response;
+}
+
+export function clearSessionCookies(cookies: Pick<SessionCookies, "delete">) {
+  for (const name of [USER_SESSION_COOKIE, ADMIN_SESSION_COOKIE, SESSION_REFRESH_COOKIE]) cookies.delete(name);
 }

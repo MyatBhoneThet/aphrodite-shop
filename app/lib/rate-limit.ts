@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import type { NextRequest } from "next/server";
 
 // In-memory fixed-window rate limiter. Good enough for a single Node.js
@@ -34,6 +36,7 @@ const LIMITS: Record<string, number> = {
   // Lower than live chat: each call can reach an external AI provider and
   // spends the shop's free Gemini quota.
   assistant: 20,
+  geocode: 8,
 };
 
 // Prevent attacker-controlled IP/header values from growing this process map
@@ -48,8 +51,10 @@ const buckets = new Map<string, Bucket>();
 let lastSweepAt = 0;
 
 export function clientIp(request: NextRequest) {
-  const forwarded = request.headers.get("x-forwarded-for");
-  return (forwarded?.split(",")[0]?.trim() || "unknown").slice(0, 128);
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",").map(value => value.trim()) ?? [];
+  const proxyHops = Number(process.env.TRUSTED_PROXY_HOPS ?? (process.env.K_SERVICE ? 1 : 0));
+  const address = Number.isInteger(proxyHops) && proxyHops > 0 ? forwarded.at(-proxyHops) : forwarded[0];
+  return address && isIP(address) ? address : "unknown";
 }
 
 function sweepExpiredBuckets(now: number) {
@@ -67,7 +72,10 @@ export function checkRateLimit(
   scope: string
 ): { allowed: boolean; remaining: number } {
   const limit = LIMITS[scope] ?? 20;
-  const key = `${scope}:${clientIp(request)}`;
+  return takeLocalLimit(`${scope}:${clientIp(request)}`, limit, WINDOW_MS);
+}
+
+function takeLocalLimit(key: string, limit: number, windowMs: number) {
   const now = Date.now();
   sweepExpiredBuckets(now);
   const bucket = buckets.get(key);
@@ -77,7 +85,7 @@ export function checkRateLimit(
       return { allowed: false, remaining: 0 };
     }
 
-    buckets.set(key, { count: 1, resetAt: now + WINDOW_MS });
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
     return { allowed: true, remaining: limit - 1 };
   }
 
@@ -87,4 +95,31 @@ export function checkRateLimit(
 
   bucket.count += 1;
   return { allowed: true, remaining: limit - bucket.count };
+}
+
+/** Database-backed limits apply across all production instances. */
+export async function checkSharedRateLimit(
+  request: NextRequest,
+  scope: string,
+  options: { identity?: string; global?: boolean; limit?: number; windowSeconds?: number } = {}
+) {
+  const limit = options.limit ?? LIMITS[scope] ?? 20;
+  const windowSeconds = options.windowSeconds ?? WINDOW_MS / 1000;
+  const subjects = options.global ? ["all"] : [`ip:${clientIp(request)}`];
+  const identity = options.identity?.trim().toLowerCase();
+  if (identity) subjects.push(`account:${identity}`);
+  const keys = subjects.map(subject => createHash("sha256").update(JSON.stringify([scope, subject])).digest("hex"));
+
+  if (process.env.NODE_ENV !== "production" && process.env.SHARED_AUTH_RATE_LIMIT !== "1") {
+    return keys.map(key => takeLocalLimit(key, limit, windowSeconds * 1000)).every(result => result.allowed);
+  }
+
+  try {
+    const { takeSharedRateLimit } = await import("./supabase");
+    return await takeSharedRateLimit(keys, limit, windowSeconds);
+  } catch {
+    // Keep sensitive routes protected when the shared limiter is unavailable.
+    console.error("[rate-limit] shared limiter unavailable", { scope });
+    return false;
+  }
 }

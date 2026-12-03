@@ -7,17 +7,13 @@ import {
   writePendingLaptopUnits,
   type SheetProductInput,
 } from "./google-sheets";
-import { productionSheetTitle } from "./production-sheet-names";
-import { syncSheetPhotos } from "./sheet-photo-sync";
 import { withSheetStockLock } from "./sheet-stock-lock";
 import { sendTriggeredProductAlertEmails } from "./product-alert-email";
 import {
   archiveRemovedProducts,
-  hasSheetPhotoSchema,
   linkLaptopPoolAliases,
   selectPendingLaptopSheetUnits,
   previewStockCorrections,
-  syncSheetB2B,
   syncSheetWholesale,
   upsertProductionProducts,
   type StockCorrectionPlan,
@@ -33,19 +29,6 @@ type SheetSnapshot = Awaited<ReturnType<typeof fetchProductsSheet>>;
 
 export const DEFAULT_AUTO_SYNC_MINUTES = 3;
 
-async function readSyncSnapshot() {
-  const [sheet, photoSchemaReady] = await Promise.all([fetchProductsSheet(), hasSheetPhotoSchema()]);
-  return { sheet, photoSchemaReady };
-}
-
-async function syncAvailablePhotos(sheet: SheetSnapshot, photoSchemaReady: boolean, dryRun: boolean) {
-  if (photoSchemaReady) return syncSheetPhotos(sheet.products, { dryRun });
-  return {
-    changed: 0,
-    warnings: ["Photo sync is paused. Apply Supabase migration 20261130000000_sheet_model_photos.sql to enable workbook galleries."],
-  };
-}
-
 /** Plain warnings for products that are missing from the sheet but were left alone. */
 function heldBackWarnings(plan: StockCorrectionPlan | null) {
   if (!plan || plan.heldBack.length === 0) return [];
@@ -57,7 +40,7 @@ function heldBackWarnings(plan: StockCorrectionPlan | null) {
 
   return [...bySheet].map(
     ([sheet, count]) =>
-      `${count} products from the "${productionSheetTitle(sheet)}" tab are missing from the sheet but still shown on the website. They were left unchanged because that many missing rows can mean the sheet did not load fully. Check the sheet, then sync again.`
+      `${count} products from the "${sheet}" tab are missing from the sheet but still shown on the website. They were left unchanged because that many missing rows can mean the sheet did not load fully. Check the sheet, then sync again.`
   );
 }
 
@@ -68,17 +51,19 @@ async function planSync(sheet: SheetSnapshot) {
   let stockCorrections: StockCorrectionPlan | null = null;
   try {
     stockCorrections = await previewStockCorrections(sheet.products);
-    const laptops = sheet.products.filter(product => product.sourceSheet === "Laptops");
-    if (laptops.length > 0 && laptops.every(product => product.unitInventory)) {
-      // The intentional switch from model totals to individually identified
-      // units replaces the old laptop catalogue, even above the bulk-delete
-      // threshold. Retain that guard for missing rows in the new layout.
-      const superseded = stockCorrections.heldBack.filter(item =>
-        (item.sourceSheet === "Laptops" || item.sourceSheet === "Laptops1") &&
-        !item.sourceKey.startsWith("production:laptops:pool:")
-      );
-      stockCorrections.removedFromSheet.push(...superseded);
-      stockCorrections.heldBack = stockCorrections.heldBack.filter(item => !superseded.includes(item));
+    for (const sheetName of ["Laptops", "Accessories", "PC Parts"] as const) {
+      const laptops = sheet.products.filter(product => product.sourceSheet === sheetName);
+      if (laptops.length > 0 && laptops.every(product => product.unitInventory)) {
+        // The intentional switch from model totals to individually identified
+        // units replaces the old laptop catalogue, even above the bulk-delete
+        // threshold. Retain that guard for missing rows in the new layout.
+        const superseded = stockCorrections.heldBack.filter(item =>
+          (item.sourceSheet === sheetName || item.sourceSheet === `${sheetName}1`) &&
+          !item.sourceKey.startsWith(`production:${sheetName.toLowerCase().replace(/\s+/g, "-")}:pool:`)
+        );
+        stockCorrections.removedFromSheet.push(...superseded);
+        stockCorrections.heldBack = stockCorrections.heldBack.filter(item => !superseded.includes(item));
+      }
     }
   } catch (previewError) {
     console.error("[product-sync] stock correction preview failed", {
@@ -93,15 +78,13 @@ async function planSync(sheet: SheetSnapshot) {
 }
 
 /** Saves one sheet snapshot to the database. The caller holds the sheet stock lock. */
-async function applySheetSnapshot(sheet: SheetSnapshot, photoSchemaReady: boolean) {
+async function applySheetSnapshot(sheet: SheetSnapshot) {
   const { products, skippedRows, summary } = sheet;
-  const { stockCorrections, warnings } = await planSync(sheet);
 
   let syncedProducts: Awaited<ReturnType<typeof upsertProductionProducts>>;
   let wholesale: Awaited<ReturnType<typeof syncSheetWholesale>> | null = null;
-  let b2b: Awaited<ReturnType<typeof syncSheetB2B>> | null = null;
   try {
-    syncedProducts = await upsertProductionProducts(products, { includeSheetPhotoModel: photoSchemaReady });
+    syncedProducts = await upsertProductionProducts(products);
     const pendingUnits = syncedProducts.flatMap(product => product.sheet_units ?? []);
     if (pendingUnits.length) await writePendingLaptopUnits(pendingUnits);
     const pools = products.filter((product): product is typeof product & { sheetUnits: NonNullable<typeof product.sheetUnits> } => Boolean(product.sheetUnits?.length));
@@ -116,17 +99,10 @@ async function applySheetSnapshot(sheet: SheetSnapshot, photoSchemaReady: boolea
         }))
       );
     }
-    const b2bManaged = products.filter((product) => product.sheetB2B !== undefined);
-    if (b2bManaged.length) {
-      b2b = await syncSheetB2B(
-        b2bManaged.map((product) => ({
-          source_key: product.sourceKey,
-          unit_price: product.sheetB2B?.unitPrice ?? null,
-          min_quantity: product.sheetB2B?.minQuantity ?? null,
-        }))
-      );
-    }
   } catch (syncError) {
+    if (syncError instanceof Error && syncError.message.includes("canceling statement due to statement timeout")) {
+      throw serviceUnavailable("The database timed out while saving inventory. Run Sync Products again.");
+    }
     if (
       syncError instanceof Error &&
       syncError.message.trim().toLowerCase() === "unauthorized"
@@ -141,6 +117,7 @@ async function applySheetSnapshot(sheet: SheetSnapshot, photoSchemaReady: boolea
 
   // Stock above the sheet was already capped inside the upsert; products
   // deleted from the sheet are taken off the website here.
+  const { stockCorrections, warnings } = await planSync(sheet);
   if (stockCorrections) {
     await archiveRemovedProducts(stockCorrections.removedFromSheet);
   }
@@ -155,7 +132,6 @@ async function applySheetSnapshot(sheet: SheetSnapshot, photoSchemaReady: boolea
   return {
     ok: true as const,
     wholesale,
-    b2b,
     count: syncedProducts.length,
     skippedRows,
     summary,
@@ -169,34 +145,29 @@ async function applySheetSnapshot(sheet: SheetSnapshot, photoSchemaReady: boolea
 /** The admin buttons. A dry run reads only; a real sync waits its turn with stock writes. */
 export async function runProductSync({ dryRun }: { dryRun: boolean }) {
   if (dryRun) {
-    const { sheet, photoSchemaReady } = await readSyncSnapshot();
-    const [{ stockCorrections, warnings }, photos] = await Promise.all([
-      planSync(sheet),
-      syncAvailablePhotos(sheet, photoSchemaReady, true),
-    ]);
+    const sheet = await fetchProductsSheet(undefined, { includeImages: true, dryRun: true });
+    const { stockCorrections, warnings } = await planSync(sheet);
     return {
       dryRun: true as const,
       count: sheet.products.length,
       skippedRows: sheet.skippedRows,
       summary: sheet.summary,
-      warnings: [...warnings, ...photos.warnings],
+      warnings,
       stockCorrections,
       preview: sheet.products.slice(0, 25),
     };
   }
 
-  const { sheet, report, photoSchemaReady } = await withSheetStockLock(syncSheetNow);
-  const photos = await syncAvailablePhotos(sheet, photoSchemaReady, false);
-  return { ...report, warnings: [...report.warnings, ...photos.warnings] };
+  return withSheetStockLock(async () => (await syncSheetNow()).report);
 }
 
 /** Reads the sheet and saves it. The caller holds the sheet stock lock. */
 async function syncSheetNow() {
-  const { sheet, photoSchemaReady } = await readSyncSnapshot();
-  const report = await applySheetSnapshot(sheet, photoSchemaReady);
+  const sheet = await fetchProductsSheet(undefined, { includeImages: true });
+  const report = await applySheetSnapshot(sheet);
   // The automatic sync can skip this sheet: it is saved now.
-  rememberSavedSheet(sheetFingerprint(sheet, photoSchemaReady), report.count);
-  return { sheet, report, photoSchemaReady };
+  rememberSavedSheet(sheet, report.count);
+  return { sheet, report };
 }
 
 /**
@@ -211,7 +182,7 @@ export async function addProductThroughSheet(input: SheetProductInput) {
     try {
       const { sheet } = await syncSheetNow();
       const product = sheet.products.find(
-        (item) => item.sourceSheet === added.sheet && item.sourceRows.includes(added.row)
+        (item) => item.sourceSheet === added.sheet && item.rowQuantities.some(row => !row.tab && row.row === added.row)
       );
       if (!product) throw new Error("the new row was not found after the sync");
       return { ...added, sourceKey: product.sourceKey };
@@ -220,7 +191,7 @@ export async function addProductThroughSheet(input: SheetProductInput) {
         error: error instanceof Error ? error.message : String(error),
       });
       throw serviceUnavailable(
-        `The product was added to the "${productionSheetTitle(added.sheet)}" tab of the Google Sheet (row ${added.row}), but the website could not be updated. Click Sync Products to finish.`
+        `The product was added to the "${added.sheet}" tab of the Google Sheet (row ${added.row}), but the website could not be updated. Click Sync Products to finish.`
       );
     }
   });
@@ -251,7 +222,6 @@ export type AutoSyncStatus = {
   lastSyncAt: string | null;
   lastSyncCount: number | null;
   lastError: string | null;
-  photoWarnings: string[];
 };
 
 type AutoSyncState = Omit<AutoSyncStatus, "scheduled"> & {
@@ -273,7 +243,6 @@ function autoSyncState(): AutoSyncState {
     lastSyncAt: null,
     lastSyncCount: null,
     lastError: null,
-    photoWarnings: [],
     fingerprint: null,
     timer: null,
   };
@@ -281,7 +250,7 @@ function autoSyncState(): AutoSyncState {
 }
 
 export function autoSyncStatus(env: NodeJS.ProcessEnv = process.env): AutoSyncStatus {
-  const { intervalMinutes, running, lastCheckAt, lastResult, lastSyncAt, lastSyncCount, lastError, photoWarnings } =
+  const { intervalMinutes, running, lastCheckAt, lastResult, lastSyncAt, lastSyncCount, lastError } =
     autoSyncState();
   return {
     intervalMinutes,
@@ -292,19 +261,17 @@ export function autoSyncStatus(env: NodeJS.ProcessEnv = process.env): AutoSyncSt
     lastSyncAt,
     lastSyncCount,
     lastError,
-    photoWarnings,
   };
 }
 
 /** Identifies a sheet's content, so an unchanged sheet costs no database writes. */
-function sheetFingerprint(sheet: SheetSnapshot, photoSchemaReady: boolean) {
-  // A newly applied migration needs a pass to populate the model keys.
-  return createHash("sha256").update(JSON.stringify([photoSchemaReady, sheet.products])).digest("hex");
+export function sheetFingerprint(sheet: Pick<SheetSnapshot, "products">) {
+  return createHash("sha256").update(JSON.stringify(sheet.products)).digest("hex");
 }
 
-function rememberSavedSheet(fingerprint: string, count: number) {
+function rememberSavedSheet(sheet: SheetSnapshot, count: number) {
   const state = autoSyncState();
-  state.fingerprint = fingerprint;
+  state.fingerprint = sheetFingerprint(sheet);
   state.lastSyncAt = new Date().toISOString();
   state.lastSyncCount = count;
 }
@@ -320,31 +287,24 @@ export async function runAutomaticProductSync(): Promise<AutoSyncStatus> {
   state.running = true;
 
   try {
-    const { sheet, photoSchemaReady, inventoryChanged } = await withSheetStockLock(async () => {
-      const { sheet, photoSchemaReady } = await readSyncSnapshot();
-      const fingerprint = sheetFingerprint(sheet, photoSchemaReady);
+    await withSheetStockLock(async () => {
+      const sheet = await fetchProductsSheet(undefined, { includeImages: true });
 
-      if (fingerprint === state.fingerprint) {
+      if (sheetFingerprint(sheet) === state.fingerprint) {
         const pending = await selectPendingLaptopSheetUnits();
         if (pending.length) await writePendingLaptopUnits(pending);
         // A scheduled promotion can become active as time passes even when no
         // spreadsheet cell changed, so alert checks must still run.
         await sendTriggeredProductAlertEmails();
-        return { sheet, photoSchemaReady, inventoryChanged: false };
+        state.lastResult = "unchanged";
+        return;
       }
 
-      const report = await applySheetSnapshot(sheet, photoSchemaReady);
-      rememberSavedSheet(fingerprint, report.count);
+      const report = await applySheetSnapshot(sheet);
+      rememberSavedSheet(sheet, report.count);
+      state.lastResult = "synced";
       console.log(`[product-sync] automatic sync saved sheet changes (${report.count} products)`);
-      return { sheet, photoSchemaReady, inventoryChanged: true };
     });
-    const photos = await syncAvailablePhotos(sheet, photoSchemaReady, false);
-    if (photos.warnings.length && JSON.stringify(photos.warnings) !== JSON.stringify(state.photoWarnings)) {
-      console.warn("[product-sync] automatic photo warnings", photos.warnings);
-    }
-    state.photoWarnings = photos.warnings;
-    state.lastResult = inventoryChanged || photos.changed > 0 ? "synced" : "unchanged";
-    if (photos.changed > 0) state.lastSyncAt = new Date().toISOString();
     state.lastError = null;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

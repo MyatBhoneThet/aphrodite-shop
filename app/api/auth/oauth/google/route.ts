@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { loginUrlWithError, startSupabaseOAuth } from "@/app/lib/social-login";
 
 /**
@@ -11,9 +11,9 @@ import { loginUrlWithError, startSupabaseOAuth } from "@/app/lib/social-login";
  * shared with the other Supabase-brokered providers; see startSupabaseOAuth.
  */
 export async function GET(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "oauth");
+  const allowed = await checkSharedRateLimit(request, "oauth");
 
-  if (!rateLimit.allowed) {
+  if (!allowed) {
     return NextResponse.redirect(
       loginUrlWithError(
         request,

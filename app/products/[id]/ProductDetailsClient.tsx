@@ -3,8 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Product, UserRole } from "../../data/products";
+import { isComingSoonProduct, type Product, type UserRole } from "../../data/products";
 import ProductPrice from "../../components/ProductPrice";
+import ProductGradeBadge from "../../components/ProductGradeBadge";
+import LaptopConditionPicker from "../../components/LaptopConditionPicker";
+import { classifyLaptopCondition } from "../../lib/product-grades";
+import type { LaptopOffer } from "../../lib/laptop-offers";
 import ProductShare from "../../components/ProductShare";
 import { effectiveProductPrice } from "../../lib/promotions";
 import ProductGallery from "../../components/ProductGallery";
@@ -15,7 +19,7 @@ import ProductAlertButtons, {
 import { authHeaders } from "../../lib/client-auth";
 import { formatCurrency, formatProductPrice } from "../../lib/format";
 import {
-  productModelName,
+  productVariant,
   type ProductVariantOption,
 } from "../../lib/product-variants";
 import { getProductSpecifications } from "../../lib/product-specifications";
@@ -23,6 +27,7 @@ import { useCurrentUser } from "../../lib/useCurrentUser";
 import { useLanguage } from "../../lib/language";
 import { useDeliveryEstimate } from "../../lib/useDeliveryEstimate";
 import DeliveryEstimateBadge from "../../components/DeliveryEstimateBadge";
+import { APHRODITE_BRANCHES, telHref } from "../../lib/contact-info";
 import {
   addGuestLine,
   readGuestCart,
@@ -50,6 +55,7 @@ export type ProductResponse = {
   wholesale: boolean;
   relatedProducts: Product[];
   variants?: ProductVariantOption[];
+  conditionOffers?: LaptopOffer[];
 };
 
 export default function ProductDetailsClient({
@@ -71,6 +77,7 @@ export default function ProductDetailsClient({
   const [quantity, setQuantity] = useState(1);
   const [relatedProducts, setRelatedProducts] = useState<Product[]>(initial?.relatedProducts ?? []);
   const [variants, setVariants] = useState<ProductVariantOption[]>(initial?.variants ?? []);
+  const [conditionOffers, setConditionOffers] = useState<LaptopOffer[]>(initial?.conditionOffers ?? []);
   const [isLoading, setIsLoading] = useState(!initial);
   const [isWishlisted, setIsWishlisted] = useState(false);
   const [wishlistItemId, setWishlistItemId] = useState<string | null>(null);
@@ -84,12 +91,6 @@ export default function ProductDetailsClient({
   const [inCart, setInCart] = useState(0);
   const addedTimers = useRef<number[]>([]);
   const [alerts, setAlerts] = useState<FollowedAlert[]>([]);
-  const availableQuantity = product?.stock === "Out of Stock" ? 0 : product?.availableQuantity ?? product?.stockQuantity;
-  const exceedsStock = availableQuantity != null && quantity > availableQuantity;
-  const stockLimitMessage = availableQuantity != null
-    ? t("detail.stockLimit", { count: availableQuantity })
-    : "";
-  const quoteQuantity = exceedsStock ? Math.max(1, availableQuantity) : quantity;
 
   // Pricing is always computed server-side; changing the quantity refetches
   // the quote so tier selection stays out of the UI.
@@ -98,7 +99,7 @@ export default function ProductDetailsClient({
 
     async function loadProduct() {
       const response = await fetch(
-        `/api/products/${productId}?quantity=${quoteQuantity}`,
+        `/api/products/${productId}?quantity=${quantity}`,
         { headers: authHeaders(), cache: "no-store" }
       );
 
@@ -108,6 +109,7 @@ export default function ProductDetailsClient({
         setProduct(null);
         setRelatedProducts([]);
         setVariants([]);
+        setConditionOffers([]);
         setIsLoading(false);
         return;
       }
@@ -121,6 +123,7 @@ export default function ProductDetailsClient({
       setIsWholesale(data.wholesale);
       setRelatedProducts(data.relatedProducts);
       setVariants(data.variants ?? []);
+      setConditionOffers(data.conditionOffers ?? []);
       setIsLoading(false);
     }
 
@@ -131,7 +134,7 @@ export default function ProductDetailsClient({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [productId, quoteQuantity]);
+  }, [productId, quantity]);
 
   // How many of this product are already in the cart, so it is visible
   // before anyone presses the button again.
@@ -280,10 +283,11 @@ export default function ProductDetailsClient({
   }
 
   const displayPrice = pricing?.unitPrice ?? product.price;
+  const comingSoon = isComingSoonProduct(product);
   const isChangingVariant = product.id !== productId;
   // With version buttons, the title is the model and the selected button says which version.
   const modelName =
-    variants.length > 1 ? productModelName(product) : product.name;
+    variants.length > 1 ? productVariant(product)?.model ?? product.name : product.name;
 
   function goToPreviousPage() {
     if (window.history.length > 1) {
@@ -307,11 +311,6 @@ export default function ProductDetailsClient({
   async function addToCart(productItem: Product) {
     if (isAdding) return;
     setCartAdded(false);
-
-    if (availableQuantity != null && quantity + inCart > availableQuantity) {
-      setCartMessage(stockLimitMessage);
-      return;
-    }
 
     if (productItem.stock === "Out of Stock") {
       setCartMessage(t("detail.outOfStockMessage"));
@@ -426,22 +425,30 @@ export default function ProductDetailsClient({
               {modelName}
             </h1>
 
-            <p className="mt-3 text-sm text-zinc-500 sm:mt-4 sm:text-lg">{text(product.category)}</p>
+            {product.fullSpecs.modelNumber && (
+              <p className="mt-1.5 break-words text-xs text-zinc-500 sm:text-sm">({product.fullSpecs.modelNumber})</p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 sm:mt-4">
+              <p className="text-sm text-zinc-500 sm:text-lg">{text(product.category)}</p>
+              <ProductGradeBadge product={product} />
+            </div>
 
             <p
               className={`mt-4 inline-block rounded-full px-3 py-1.5 text-xs font-bold sm:mt-5 sm:px-4 sm:py-2 sm:text-sm ${
                 product.stock === "In Stock"
                   ? "bg-green-100 text-green-700"
-                  : "bg-red-100 text-red-700"
+                  : comingSoon ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-700"
               }`}
             >
               {product.availableQuantity != null && product.stock === "In Stock"
                 ? `${product.availableQuantity} ${text("In Stock")}`
-                : text(product.stock)}
+                : comingSoon ? text("Coming Soon") : text(product.stock)}
             </p>
 
+            <LaptopConditionPicker offers={conditionOffers} productId={productId} />
+
             {variants.length > 1 && (
-              <div id="product-versions" className="mt-5 scroll-mt-32 sm:mt-6">
+              <div className="mt-5 sm:mt-6">
                 <p className="text-xs font-bold uppercase tracking-wide text-zinc-500 sm:text-sm">
                   {text("Choose version")}
                 </p>
@@ -488,6 +495,9 @@ export default function ProductDetailsClient({
 
             <div className={`mt-6 sm:mt-8 ${isChangingVariant ? "opacity-50" : ""}`}>
               <ProductPrice price={product.price > 0 ? displayPrice : 0} regularPrice={product.price} large />
+              {product.type === "laptop" && product.stock === "In Stock" && classifyLaptopCondition(product.fullSpecs.condition) === "clearance-b" && (
+                <p className="mt-2 text-sm text-zinc-600">{text("Contact us for details about this unit’s condition.")}</p>
+              )}
               {pricing?.tierMinQuantity && <p className="mt-2 text-sm font-semibold text-zinc-500">{pricing.label}</p>}
 
               {product.price > 0 && pricing?.wholesaleEligible && !pricing.tierMinQuantity && !pricing.promotional && (
@@ -507,19 +517,19 @@ export default function ProductDetailsClient({
               {userStatus === "ready" && !currentUser && (
                 <p className="mt-2 text-xs text-zinc-500">
                   <Link href="/register?type=wholesale" className="font-semibold text-zinc-600 underline underline-offset-2 hover:text-red-600">
-                    {text("Wholesale customer? Create a wholesale account")} →
+                    {text("Business buyer? Wholesale prices")} →
                   </Link>
                 </p>
               )}
 
               <DeliveryEstimateBadge estimate={deliveryEstimate} product={product} />
 
-              <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2 sm:mt-5 sm:gap-x-3 sm:gap-y-3">
-                <label htmlFor="product-quantity" className="shrink-0 text-xs font-semibold sm:text-sm">{t("detail.quantity")}</label>
+              {!comingSoon && <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2 sm:mt-5 sm:gap-x-3 sm:gap-y-3">
+                <span className="shrink-0 text-xs font-semibold sm:text-sm">{t("detail.quantity")}</span>
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setQuantity(current => Math.max(1, current - 1))}
+                    onClick={() => setQuantity(Math.max(1, quantity - 1))}
                     className="h-9 w-9 rounded-full border font-bold"
                     aria-label={t("detail.decrease")}
                   >
@@ -527,16 +537,14 @@ export default function ProductDetailsClient({
                   </button>
                   <input
                     type="number"
-                    id="product-quantity"
                     min={1}
+                    max={product.availableQuantity ?? 9999}
                     value={quantity}
-                    aria-invalid={exceedsStock}
-                    aria-describedby={exceedsStock ? "product-quantity-stock" : undefined}
                     onChange={(event) => {
                       const next = Number(event.target.value);
                       setQuantity(
-                        Number.isSafeInteger(Math.floor(next))
-                          ? Math.max(1, Math.floor(next))
+                        Number.isFinite(next)
+                          ? Math.min(product.availableQuantity ?? 9999, Math.max(1, Math.floor(next)))
                           : 1
                       );
                     }}
@@ -544,7 +552,7 @@ export default function ProductDetailsClient({
                   />
                   <button
                     type="button"
-                    onClick={() => setQuantity(current => Math.min(Number.MAX_SAFE_INTEGER, current + 1))}
+                    onClick={() => setQuantity(Math.min(product.availableQuantity ?? 9999, quantity + 1))}
                     className="h-9 w-9 rounded-full border font-bold"
                     aria-label={t("detail.increase")}
                   >
@@ -552,13 +560,7 @@ export default function ProductDetailsClient({
                   </button>
                 </div>
 
-                {exceedsStock && (
-                  <p id="product-quantity-stock" role="status" className="w-full text-sm font-semibold text-red-700">
-                    {stockLimitMessage}
-                  </p>
-                )}
-
-                {!exceedsStock && product.price > 0 && pricing && (
+                {product.price > 0 && pricing && (
                   // On a phone the total drops to its own line instead of squeezing the stepper.
                   <span className="w-full text-xs text-zinc-500 sm:w-auto sm:text-sm">
                     {text("Total:")}{" "}
@@ -572,7 +574,7 @@ export default function ProductDetailsClient({
                     )}
                   </span>
                 )}
-              </div>
+              </div>}
 
               {product.price > 0 && isWholesale && product.tiers && product.tiers.length > 0 && (
                 <div className="mt-6 overflow-hidden rounded-2xl border">
@@ -634,17 +636,22 @@ export default function ProductDetailsClient({
             </div>
 
             {!isChangingVariant && <div className="mt-6 flex flex-wrap gap-2 sm:mt-8 sm:gap-3">
-              <button
+              {comingSoon ? (
+                <a href={telHref(APHRODITE_BRANCHES[0].phones[0])}
+                  className="inline-flex min-h-11 items-center rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 sm:px-7 sm:py-3 sm:text-base">
+                  {text("Contact staff")}
+                </a>
+              ) : <button
                 type="button"
                 onClick={() => void addToCart(product)}
-                disabled={exceedsStock || product.stock === "Out of Stock" || product.price <= 0 || userStatus === "checking" || isAdding}
+                disabled={product.stock === "Out of Stock" || product.price <= 0 || userStatus === "checking" || isAdding}
                 className={`hidden min-h-11 rounded-lg px-3 py-2 text-xs font-semibold text-white transition-colors disabled:bg-zinc-400 sm:px-7 sm:py-3 sm:text-base lg:inline-flex lg:items-center ${justAdded ? "bg-emerald-600" : "bg-red-600"}`}>
                 {isAdding
                   ? text("Adding…")
                   : justAdded
                     ? `✓ ${text("Added to cart")}`
                     : product.price <= 0 ? t("detail.pricePending") : t("detail.addToCart")}
-              </button>
+              </button>}
               <button type="button" onClick={() => void toggleWishlist(product)}
                 className="min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold sm:px-7 sm:py-3 sm:text-base">
                 {isWishlisted ? text("♥ Saved") : text("♡ Add to Wishlist")}
@@ -741,7 +748,9 @@ export default function ProductDetailsClient({
                   <h3 className="mt-3 flex-1 text-sm font-medium leading-5 sm:mt-4 sm:text-base sm:leading-normal">{item.name}</h3>
 
                   <div className="mt-4"><ProductPrice price={effectiveProductPrice(item)} regularPrice={item.price} /></div>
-                  <DeliveryEstimateBadge estimate={deliveryEstimate} product={item} compact />
+                  {isComingSoonProduct(item) ? (
+                    <p className="mt-2 text-xs font-semibold text-amber-800">{text("Coming Soon")} · {text("Contact staff")}</p>
+                  ) : <DeliveryEstimateBadge estimate={deliveryEstimate} product={item} compact />}
                 </Link>
               ))}
             </div>
@@ -751,7 +760,7 @@ export default function ProductDetailsClient({
 
       {/* Phones and tablets: the price and Add to cart stay on screen, because
           the photo gallery pushes the in-page button well below the fold. */}
-      {!isChangingVariant && (
+      {!isChangingVariant && !comingSoon && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 px-4 pt-2 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.25)] backdrop-blur [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
           {cartMessage && (
             <p role="status" className="mb-2 truncate text-xs font-semibold text-zinc-700">
@@ -776,7 +785,7 @@ export default function ProductDetailsClient({
                 {quantity > 1 ? `${quantity} × ` : ""}{modelName}
               </p>
               <p className="truncate text-lg font-black leading-tight text-red-600">
-                {exceedsStock ? stockLimitMessage : product.price > 0
+                {product.price > 0
                   ? formatCurrency(pricing?.lineTotal ?? displayPrice * quantity)
                   : text("Price pending")}
               </p>
@@ -784,7 +793,7 @@ export default function ProductDetailsClient({
             <button
               type="button"
               onClick={() => void addToCart(product)}
-              disabled={exceedsStock || product.stock === "Out of Stock" || product.price <= 0 || userStatus === "checking" || isAdding}
+              disabled={product.stock === "Out of Stock" || product.price <= 0 || userStatus === "checking" || isAdding}
               className={`min-h-12 shrink-0 rounded-xl px-6 text-sm font-bold text-white transition-colors disabled:bg-zinc-400 ${justAdded ? "bg-emerald-600" : "bg-red-600"}`}
             >
               {isAdding

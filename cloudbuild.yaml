@@ -20,7 +20,7 @@ substitutions:
   _SERVICE: aphrodite-shop
   _SUPABASE_URL: ""
   _SUPABASE_ANON_KEY: ""
-  _DRIVE_PHOTO_FOLDER_ID: "" # set to the Drive folder shared with the catalog sync account
+  _GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID: ""
 
 options:
   logging: CLOUD_LOGGING_ONLY
@@ -88,7 +88,7 @@ steps:
       # sign-in started on one of them cannot finish on the other: the PKCE
       # verifier cookie is set per host, so the callback would arrive without
       # it and fail with "This sign-in link has expired".
-      - --set-env-vars=NODE_ENV=production,NEXT_PUBLIC_SUPABASE_URL=${_SUPABASE_URL},NEXT_PUBLIC_SUPABASE_ANON_KEY=${_SUPABASE_ANON_KEY},GMAIL_USER=aphrodite.store.mm@gmail.com,APP_URL=https://aphrodite-shop-672175800144.asia-southeast1.run.app,LINE_LOGIN_CHANNEL_ID=2011673452,GOOGLE_DRIVE_PHOTO_FOLDER_ID=${_DRIVE_PHOTO_FOLDER_ID},STOREFRONT_IN_STOCK_ONLY=true
+      - --set-env-vars=NODE_ENV=production,ADMIN_MFA_REQUIRED=all,TRUSTED_PROXY_HOPS=1,NEXT_PUBLIC_SUPABASE_URL=${_SUPABASE_URL},NEXT_PUBLIC_SUPABASE_ANON_KEY=${_SUPABASE_ANON_KEY},GMAIL_USER=aphrodite.store.mm@gmail.com,APP_URL=https://aphrodite-shop-672175800144.asia-southeast1.run.app,LINE_LOGIN_CHANNEL_ID=2011673452,GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID=${_GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID}
       - --set-secrets=SUPABASE_SERVICE_ROLE_KEY=supabase-service-role-key:latest,GOOGLE_SHEETS_CLIENT_EMAIL=sheets-client-email:latest,GOOGLE_SHEETS_PRIVATE_KEY=sheets-private-key:latest,GOOGLE_SHEETS_SPREADSHEET_ID=sheets-spreadsheet-id:latest,CRON_SECRET=cron-secret:latest,GMAIL_APP_PASSWORD=gmail-app-password:latest,LINE_LOGIN_CHANNEL_SECRET=line-channel-secret:latest,GEMINI_API_KEY=gemini-api-key:latest
       #
       # LINE sign-in needs the channel id (public, above) and the channel

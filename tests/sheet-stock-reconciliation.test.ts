@@ -156,4 +156,18 @@ describe("planStockCorrections", () => {
     expect(plan.removedFromSheet).toEqual([]);
     expect(plan.heldBack.map((item) => item.id)).toEqual([2]);
   });
+
+  it("retires Used Laptop listings even when they exceed the bulk-removal threshold", () => {
+    const retired = Array.from({ length: 5 }, (_, index) =>
+      dbRow({ id: index + 1, source_key: `used-${index}`, sheet_units: [
+        { tab: "Used Laptop", row: index + 2, key: `unit-${index}`, code: "code", serialNumber: "serial", quantity: 1 },
+      ] }),
+    );
+    const plan = planStockCorrections([sheet("current", 1)], [
+      ...retired,
+      dbRow({ id: 10, source_key: "current", sheet_units: retired[0].sheet_units }),
+    ]);
+    expect(plan.removedFromSheet.map(item => item.id)).toEqual([1, 2, 3, 4, 5]);
+    expect(plan.heldBack).toEqual([]);
+  });
 });

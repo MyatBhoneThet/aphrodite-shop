@@ -1,25 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
-import {
-  ADMIN_SESSION_COOKIE,
-  ADMIN_SESSION_MAX_AGE_SECONDS,
-} from "@/app/lib/admin-session";
+import { setSessionCookies } from "@/app/lib/session-cookies";
 import { handleRouteError } from "@/app/lib/errors";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { readJsonBody } from "@/app/lib/request";
 import { registerSignIn } from "@/app/lib/admin-signin";
 import { getProfile, loginUser } from "@/app/lib/supabase";
 import { loginInputSchema } from "@/app/lib/validation";
 
 export async function POST(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "admin-login");
-
-  if (!rateLimit.allowed) {
-    return NextResponse.json(
-      { error: "Too many login attempts. Please try again later." },
-      { status: 429 }
-    );
-  }
-
   try {
     const parsed = loginInputSchema.safeParse(await readJsonBody(request));
 
@@ -28,6 +16,10 @@ export async function POST(request: NextRequest) {
         { error: "Enter a valid email and password." },
         { status: 400 }
       );
+    }
+
+    if (!await checkSharedRateLimit(request, "admin-login", { identity: parsed.data.email })) {
+      return NextResponse.json({ error: "Too many login attempts. Please try again later." }, { status: 429 });
     }
 
     let session;
@@ -53,17 +45,11 @@ export async function POST(request: NextRequest) {
     // Tokens live only in httpOnly cookies -- never in the JSON body where
     // client JS could persist them to localStorage.
     const { mfaPending } = await registerSignIn(request, { accessToken: session.access_token, profile, method: "Email and password" });
-    const response = NextResponse.json({ ok: true, user: profile, mfa_pending: mfaPending });
-
-    response.cookies.set(ADMIN_SESSION_COOKIE, session.access_token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: ADMIN_SESSION_MAX_AGE_SECONDS,
-    });
-
-    return response;
+    return setSessionCookies(
+      NextResponse.json({ ok: true, user: profile, mfa_pending: mfaPending }),
+      session,
+      { isBackoffice: true }
+    );
   } catch (error) {
     return handleRouteError("admin.login", error);
   }

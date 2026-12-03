@@ -4,8 +4,11 @@ import { useAdminText } from "../lib/useAdminText";
 
 import { useRef, useState } from "react";
 import { authHeaders } from "../lib/client-auth";
-import { normalizeGallery, PRODUCT_PHOTO_TYPES, safeImageUrl, type ProductPhoto } from "../lib/product-gallery";
+import { normalizeGallery, safeImageUrl, type ProductPhoto } from "../lib/product-gallery";
 import ProductPhotoEditor from "./ProductPhotoEditor";
+
+const MAX_PHOTOS = 12;
+const PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 type Props = {
   photos: ProductPhoto[];
@@ -25,10 +28,19 @@ export default function ProductPhotoUploader({ photos, onChange }: Props) {
   function chooseFiles(selected: File[]) {
     if (!selected.length) return;
 
-    const supported = selected.filter((file) => PRODUCT_PHOTO_TYPES.has(file.type));
-    setError(supported.length < selected.length ? "Choose JPG, PNG or WebP photos." : null);
+    const room = MAX_PHOTOS - photos.length;
+    if (room <= 0) {
+      setError(`You already have ${MAX_PHOTOS} photos. Remove one first.`);
+      return;
+    }
+
+    const supported = selected.filter((file) => PHOTO_TYPES.has(file.type));
+    const notices = [];
+    if (supported.length < selected.length) notices.push(a("Choose JPG, PNG or WebP photos."));
+    if (supported.length > room) notices.push(`Only ${room} more photo(s) fit, so the rest were not added.`);
+    setError(notices.join(" ") || null);
     setFileIndex(0);
-    setFiles(supported);
+    setFiles(supported.slice(0, room));
   }
 
   async function storePhoto(file: File) {
@@ -117,7 +129,7 @@ export default function ProductPhotoUploader({ photos, onChange }: Props) {
           {a("Click to choose photos, or drag them here")}
         </span>
         <span className="mt-1 block text-xs text-zinc-500">
-          {a("JPG, PNG or WebP · up to 5 MB each")}
+          {a("JPG, PNG or WebP · up to 5 MB each · up to")} {MAX_PHOTOS} {a("photos")}
         </span>
         <span className="mt-1 block text-xs text-zinc-500">{a("Crop and resize before uploading.")}</span>
       </button>
@@ -168,7 +180,6 @@ export default function ProductPhotoUploader({ photos, onChange }: Props) {
               <img
                 src={photo.url}
                 alt={photo.label}
-                loading="lazy"
                 className="h-14 w-14 shrink-0 rounded-lg border object-contain p-1"
               />
 

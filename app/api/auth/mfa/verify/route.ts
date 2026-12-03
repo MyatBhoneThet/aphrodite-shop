@@ -19,13 +19,9 @@ export async function POST(request: NextRequest) {
     const code = parseCode(body?.code);
     const totps = user.mfa.factors.filter((factor) => factor.factor_type === "totp");
     const requested = typeof body?.factor_id === "string" ? body.factor_id : null;
-    const verified = totps.filter((factor) => factor.status === "verified");
-    if (!requested && verified.length > 1) {
-      throw badRequest("Choose the authenticator generating your code. Refresh the page if you don't see the chooser.");
-    }
     const factor = requested
       ? totps.find((entry) => entry.id === requested)
-      : verified[0];
+      : totps.find((entry) => entry.status === "verified");
     if (!factor) throw badRequest("Set up your authenticator first.");
 
     let session;
@@ -41,7 +37,7 @@ export async function POST(request: NextRequest) {
     // The sign-in alert goes out now for an account that was being held back.
     if (user.mfa.pending) scheduleSignInAlert(request, { ...user.profile, role: user.mfa.realRole as "admin" | "staff" }, "Password + authenticator code");
 
-    return setSessionCookies(NextResponse.json({ ok: true }), session.access_token, { isBackoffice: true });
+    return setSessionCookies(NextResponse.json({ ok: true }), session, { isBackoffice: true });
   } catch (error) {
     return handleRouteError("auth.mfa.verify", error);
   }

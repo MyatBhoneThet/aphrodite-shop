@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { emptyOrderFilters, filterOrders, paginate, type OrderFilters } from "@/app/lib/admin-order-filter";
 import { adminLogout, authHeaders } from "../lib/client-auth";
+import { ADMIN_PANEL_IDS, canUseAdminPanel } from "../lib/staff-permissions";
 import { useCurrentUser } from "../lib/useCurrentUser";
 import { useAdminText } from "../lib/useAdminText";
 import ActivityPanel from "./ActivityPanel";
-import B2BAccountsPanel from "./B2BAccountsPanel";
 import AdminHeader from "./AdminHeader";
 import AdminOverviewPanel from "./AdminOverviewPanel";
 import AdminSidebar from "./AdminSidebar";
@@ -46,7 +46,7 @@ import WholesalePanel from "./WholesalePanel";
  */
 export default function AdminPage() {
   const a = useAdminText();
-  const { user: currentUser, status: userStatus } = useCurrentUser();
+  const { user: currentUser, status: userStatus, refresh: refreshUser } = useCurrentUser();
   const authStatus: "checking" | "ready" | "forbidden" =
     userStatus === "checking"
       ? "checking"
@@ -55,9 +55,22 @@ export default function AdminPage() {
       : "forbidden";
   const isAdmin = currentUser?.role === "admin";
   const isStaff = currentUser?.role === "staff";
-  const newOrders = useNewOrderAlerts(authStatus === "ready");
+  const role = currentUser?.role;
+  const staffPermissions = currentUser?.staff_permissions;
+  const canAccessPanel = useCallback(
+    (panel: AdminPanelId) => canUseAdminPanel(role, staffPermissions, panel),
+    [role, staffPermissions],
+  );
+  const canViewOrders = canAccessPanel("orders");
+  const newOrders = useNewOrderAlerts(canViewOrders);
 
-  const [activePanel, setActivePanel] = useState<AdminPanelId>("dashboard");
+  const [requestedPanel, setRequestedPanel] = useState<AdminPanelId>("dashboard");
+  const activePanel = canAccessPanel(requestedPanel)
+    ? requestedPanel
+    : (ADMIN_PANEL_IDS.find(canAccessPanel) ?? "dashboard");
+  function setActivePanel(panel: AdminPanelId) {
+    if (canAccessPanel(panel)) setRequestedPanel(panel);
+  }
 
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [orders, setOrders] = useState<AdminOrder[]>([]);
@@ -73,6 +86,11 @@ export default function AdminPage() {
     setIsLoadingData(true);
     setError("");
     setCatalogVersion(version => version + 1);
+    if (!canViewOrders) {
+      setOrders([]);
+      setIsLoadingData(false);
+      return;
+    }
 
     try {
       // Auth rides in the httpOnly admin session cookie (or a legacy
@@ -99,7 +117,7 @@ export default function AdminPage() {
     } finally {
       setIsLoadingData(false);
     }
-  }, []);
+  }, [canViewOrders]);
 
   useEffect(() => {
     async function loadOnMount() {
@@ -132,37 +150,33 @@ export default function AdminPage() {
     setError,
   });
 
-  // Dashboard quick actions deep-link straight into a panel (/admin?panel=…).
-  // Scheduling the update avoids a synchronous state cascade inside the effect.
+  const refreshDashboard = async () => {
+    await refreshUser();
+    await loadDashboardData();
+  };
+
+  useEffect(() => {
+    if (!isStaff) return;
+    const refreshPermissions = () => { void refreshUser(); };
+    window.addEventListener("focus", refreshPermissions);
+    return () => window.removeEventListener("focus", refreshPermissions);
+  }, [isStaff, refreshUser]);
+
+  // Keep deep links working, including the old Help Cases entry.
   useEffect(() => {
     const timer = window.setTimeout(() => {
+      const request = new URLSearchParams(window.location.search).get("panel");
+      const panel = ADMIN_PANEL_IDS.find(id => id === request);
+      if (panel || request === "cases") setRequestedPanel(panel ?? "queue");
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const timer = window.setTimeout(() => {
       const params = new URLSearchParams(window.location.search);
-      const panel = params.get("panel");
-      if (
-        panel === "dashboard" ||
-        panel === "products" ||
-        panel === "orders" ||
-        panel === "locations" ||
-        panel === "queue" ||
-        // Old deep links to the separate Help Cases panel still land somewhere.
-        panel === "cases" ||
-        panel === "support" ||
-        panel === "ads" ||
-        panel === "wholesale" ||
-        panel === "b2b" ||
-        panel === "pricing" ||
-        panel === "sync" ||
-        panel === "staff" ||
-        panel === "feedback" ||
-        panel === "customers" ||
-        panel === "activity" ||
-        panel === "security"
-      ) {
-        const requested = panel === "cases" ? "queue" : panel;
-        const adminOnly = requested === "locations" || requested === "wholesale" || requested === "b2b" || requested === "pricing" || requested === "staff" || requested === "feedback" || requested === "customers" || requested === "activity";
-        setActivePanel(!isAdmin && adminOnly ? "dashboard" : requested);
-      }
-      if (isAdmin && panel === "products" && params.get("action") === "add") {
+      if (params.get("panel") === "products" && params.get("action") === "add") {
         setIsProductFormOpen(true);
       }
     }, 0);
@@ -209,7 +223,7 @@ export default function AdminPage() {
     <main className="min-h-screen bg-[#f4f6f9] text-zinc-900">
       <ReauthDialog />
       <ConfirmDialogHost />
-      <NewOrderPopups
+      {canViewOrders && <NewOrderPopups
         popups={newOrders.popups}
         onClose={newOrders.dismissPopup}
         onView={() => {
@@ -217,12 +231,12 @@ export default function AdminPage() {
           setActivePanel("orders");
           newOrders.markSeen();
         }}
-      />
+      />}
       <AdminSidebar
         currentUser={currentUser}
         activePanel={activePanel}
         setActivePanel={setActivePanel}
-        isAdmin={isAdmin}
+        canAccessPanel={canAccessPanel}
         search={search}
         setSearch={setSearch}
         newOrderCount={newOrders.count}
@@ -234,12 +248,12 @@ export default function AdminPage() {
         <AdminHeader
           activePanel={activePanel}
           setActivePanel={setActivePanel}
-          isAdmin={isAdmin}
+          canAccessPanel={canAccessPanel}
           search={search}
           setSearch={setSearch}
           newOrders={newOrders}
           isLoadingData={isLoadingData}
-          loadDashboardData={loadDashboardData}
+          loadDashboardData={refreshDashboard}
           onLogout={handleLogout}
         />
 
@@ -256,9 +270,11 @@ export default function AdminPage() {
             </div>
           )}
 
-          {activePanel === "dashboard" && (
+          {!canAccessPanel(activePanel) && <p className="rounded-2xl bg-white p-6 text-sm text-zinc-700">Ask an administrator to assign your work areas.</p>}
+          {canAccessPanel("dashboard") && activePanel === "dashboard" && (
             <AdminOverviewPanel
               role={currentUser!.role}
+              canAccessPanel={canAccessPanel}
               onNavigate={(panel, ordersFilter) => {
                 if (panel === "orders" && ordersFilter) {
                   setOrderFilters({ ...emptyOrderFilters, ...ordersFilter });
@@ -319,22 +335,20 @@ export default function AdminPage() {
 
           {activePanel === "queue" && <QueuePanel />}
 
-          {isAdmin && activePanel === "locations" && <CustomerLocationsPanel />}
+          {activePanel === "locations" && <CustomerLocationsPanel />}
 
           {activePanel === "support" && <SupportPanel />}
 
           {activePanel === "ads" && <AdsPanel allowDelete={isAdmin} />}
 
-          {isAdmin && activePanel === "wholesale" && <WholesalePanel />}
+          {activePanel === "wholesale" && <WholesalePanel canManage={isAdmin} />}
 
-          {isAdmin && activePanel === "b2b" && <B2BAccountsPanel />}
-
-          {isAdmin && activePanel === "pricing" && <PricingPanel />}
+          {activePanel === "pricing" && <PricingPanel canManage={isAdmin} />}
 
           {isAdmin && activePanel === "staff" && <StaffPanel />}
-          {isAdmin && activePanel === "feedback" && <FeedbackPanel />}
-          {isAdmin && activePanel === "customers" && <CustomersPanel />}
-          {isAdmin && activePanel === "activity" && <ActivityPanel />}
+          {activePanel === "feedback" && <FeedbackPanel />}
+          {activePanel === "customers" && <CustomersPanel canManage={isAdmin} canViewOrders={canViewOrders} />}
+          {activePanel === "activity" && <ActivityPanel />}
           {activePanel === "security" && <SecurityPanel isAdmin={isAdmin} />}
 
           {activePanel === "sync" && (
@@ -348,7 +362,7 @@ export default function AdminPage() {
         </div>
       </section>
 
-      {orderActions.orderResolution && (
+      {canViewOrders && orderActions.orderResolution && (
         <OrderResolutionDialog
           draft={orderActions.orderResolution}
           isSubmitting={orderActions.isResolvingOrder}
@@ -363,7 +377,7 @@ export default function AdminPage() {
           onSubmit={orderActions.handleOrderRequestResolution}
         />
       )}
-      {orderActions.orderWorkflow && (
+      {canViewOrders && orderActions.orderWorkflow && (
         <OrderWorkflowDialog
           draft={orderActions.orderWorkflow}
           isSubmitting={orderActions.isSavingWorkflow}

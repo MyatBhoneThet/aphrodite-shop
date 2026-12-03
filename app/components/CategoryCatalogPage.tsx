@@ -1,11 +1,13 @@
 "use client";
 
+import { catalogCategory, catalogBrands } from "../lib/product-filters";
+
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { Product, UserRole } from "../data/products";
 import {
   CATALOG_SECTION_DETAILS,
-  laptopCategories,
+  matchesCatalogSearch,
   type CatalogSection,
 } from "../lib/catalog";
 import { authHeaders, clearStoredAuth } from "../lib/client-auth";
@@ -15,6 +17,7 @@ import {
   type ProductFilterState,
 } from "../lib/product-filters";
 import { useCurrentUser } from "../lib/useCurrentUser";
+import { useStorefrontCatalog } from "../lib/useStorefrontCatalog";
 import ChatbotButton from "./ChatbotButton";
 import BackToTopButton from "./BackToTopButton";
 import Navbar from "./Navbar";
@@ -22,30 +25,19 @@ import ProductFilters from "./ProductFilters";
 import ProductSection from "./ProductSection";
 import { useLanguage } from "../lib/language";
 import { activePromotion } from "../lib/promotions";
-import { groupProductVariants, productListingKey } from "../lib/product-variants";
+import { groupProductVariants } from "../lib/product-variants";
 import { useDeliveryEstimate } from "../lib/useDeliveryEstimate";
 
 type Props = {
   section: CatalogSection;
-  laptopCategory?: keyof typeof laptopCategories;
 };
 
-function matchesSearch(product: Product, search: string) {
-  const query = search.trim().toLowerCase();
-  if (!query) return true;
-
-  return [product.name, product.brand, product.category]
-    .some((value) => value.toLowerCase().includes(query));
-}
-
-export default function CategoryCatalogPage({ section, laptopCategory }: Props) {
-  const child = laptopCategory && laptopCategories[laptopCategory];
+export default function CategoryCatalogPage({ section }: Props) {
   const details = CATALOG_SECTION_DETAILS[section];
-  const title = child ? child.title : details.title;
-  const [products, setProducts] = useState<Product[]>([]);
+  const { products, loading: isLoading, error, reload: reloadCatalog } = useStorefrontCatalog(section);
   const [search, setSearch] = useState("");
   // Shared with every other page, and remembered between visits.
-  const { language, setLanguage, t, text } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
   const [promotionTime, setPromotionTime] = useState(() => new Date());
 
   useEffect(() => {
@@ -61,71 +53,10 @@ export default function CategoryCatalogPage({ section, laptopCategory }: Props) 
   const [filters, setFilters] = useState<ProductFilterState>({
     ...EMPTY_PRODUCT_FILTERS,
   });
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState("");
   const [wishlist, setWishlist] = useState<number[]>([]);
   const [cart, setCart] = useState<number[]>([]);
   const { user: currentUser, refresh: refreshUser } = useCurrentUser();
   const deliveryEstimate = useDeliveryEstimate(Boolean(currentUser && currentUser.role !== "admin" && currentUser.role !== "staff"));
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadProducts() {
-      setIsLoading(true);
-      setError("");
-
-      try {
-        const loaded: Product[] = [];
-
-        for (let offset = 0; !cancelled; offset += 100) {
-          const params = new URLSearchParams({
-            ...(section === "Laptops" && !child ? { type: "laptop" } : { sourceSheet: child ? child.sourceSheet : section }),
-            limit: "100",
-            offset: String(offset),
-          });
-          const response = await fetch(`/api/products?${params.toString()}`, {
-            headers: authHeaders(),
-            cache: "no-store",
-          });
-          const data = (await response.json().catch(() => null)) as
-            | { products?: Product[]; error?: string }
-            | null;
-
-          if (!response.ok) {
-            throw new Error(
-              data?.error ?? `Unable to load the ${details.title} catalogue.`
-            );
-          }
-
-          const page = data?.products ?? [];
-          loaded.push(...page);
-          if (page.length < 100) break;
-        }
-
-        if (!cancelled) {
-          setProducts([
-            ...new Map(loaded.map((product) => [product.id, product])).values(),
-          ]);
-        }
-      } catch (loadError) {
-        if (!cancelled) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : `Unable to load the ${details.title} catalogue.`
-          );
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    }
-
-    void loadProducts();
-    return () => {
-      cancelled = true;
-    };
-  }, [details.title, section, child]);
 
   useEffect(() => {
     async function loadCustomerLists() {
@@ -167,7 +98,7 @@ export default function CategoryCatalogPage({ section, laptopCategory }: Props) 
   }, [currentUser]);
 
   const searchedProducts = useMemo(
-    () => products.filter((product) => matchesSearch(product, search)),
+    () => products.filter((product) => matchesCatalogSearch(product, search)),
     [products, search]
   );
   const visibleProducts = useMemo(
@@ -181,37 +112,34 @@ export default function CategoryCatalogPage({ section, laptopCategory }: Props) 
   const { promotionProducts, regularProducts } = useMemo(() => {
     const promotionProducts: Product[] = [];
     const regularProducts: Product[] = [];
-    const promotedModels = new Set(visibleProducts
-      .filter(product => activePromotion(product.price, product.fullSpecs?.promotion, promotionTime))
-      .map(productListingKey));
     for (const product of visibleProducts) {
-      const target = promotedModels.has(productListingKey(product)) ? promotionProducts : regularProducts;
+      const target = activePromotion(product.price, product.fullSpecs?.promotion, promotionTime)
+        ? promotionProducts
+        : regularProducts;
       target.push(product);
     }
     return { promotionProducts, regularProducts };
   }, [visibleProducts, promotionTime]);
-  const resultCount = groupProductVariants(visibleProducts).length;
+  const resultCount = useMemo(() => groupProductVariants(visibleProducts).length, [visibleProducts]);
   const sectionKey = `${section}-${search}-${JSON.stringify(filters)}`;
 
   const brands = useMemo(
     () =>
-      Array.from(new Set(products.map((product) => product.brand))).sort(
-        (left, right) => left.localeCompare(right)
-      ),
+      catalogBrands(products),
     [products]
   );
   const categories = useMemo(
     () =>
-      Array.from(new Set(products.map((product) => product.category))).sort(
+      Array.from(new Set(products.map((product) => catalogCategory(product.category)))).sort(
         (left, right) => left.localeCompare(right)
       ),
     [products]
   );
   const searchSuggestions = useMemo(
-    () =>
-      groupProductVariants(products.filter((product) => matchesSearch(product, search)))
-        .slice(0, 6).map(group => group.product),
-    [products, search]
+    () => search.trim()
+      ? groupProductVariants(searchedProducts).slice(0, 6).map(group => group.product)
+      : [],
+    [searchedProducts, search]
   );
   const userRole: UserRole = currentUser?.role ?? "normal";
 
@@ -219,6 +147,7 @@ export default function CategoryCatalogPage({ section, laptopCategory }: Props) 
     await fetch("/api/auth/logout", { method: "POST" });
     clearStoredAuth();
     await refreshUser();
+    reloadCatalog();
     setWishlist([]);
     setCart([]);
   }
@@ -249,26 +178,12 @@ export default function CategoryCatalogPage({ section, laptopCategory }: Props) 
             Aphrodite Myanmar catalogue
           </p>
           <h1 className="mt-2 text-3xl font-black sm:mt-3 sm:text-6xl">
-            {text(title)}
+            {details.title}
           </h1>
-          {!child && <p className="mt-2 max-w-3xl text-sm leading-5 text-zinc-300 sm:mt-4 sm:text-base sm:leading-normal">
+          <p className="mt-2 max-w-3xl text-sm leading-5 text-zinc-300 sm:mt-4 sm:text-base sm:leading-normal">
             {details.description}
-          </p>}
+          </p>
         </div>
-          {section === "Laptops" && (
-            <nav aria-label={text("Laptops")} className="mx-auto mt-4 flex max-w-7xl flex-wrap gap-2">
-              {[
-                { slug: "", label: "All laptops" },
-                ...Object.entries(laptopCategories).map(([slug, item]) => ({ slug, label: item.title })),
-              ].map(({ slug, label }) => (
-                <Link key={slug} href={slug ? `/catalog/laptops/${slug}` : "/catalog/laptops"}
-                  aria-current={slug === (laptopCategory ?? "") ? "page" : undefined}
-                  className="rounded-full border border-zinc-500 px-4 py-2 text-sm font-semibold hover:border-white aria-[current=page]:bg-white aria-[current=page]:text-zinc-950">
-                  {text(label)}
-                </Link>
-              ))}
-            </nav>
-          )}
       </section>
 
       <div className="pt-6 sm:pt-12">
@@ -291,7 +206,7 @@ export default function CategoryCatalogPage({ section, laptopCategory }: Props) 
 
         {isLoading ? (
           <p className="px-5 pb-20 text-center text-zinc-500">
-            {text("Loading catalogue...")}
+            Loading {details.title.toLowerCase()}...
           </p>
         ) : (
           <>

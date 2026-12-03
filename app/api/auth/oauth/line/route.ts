@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { isSocialProviderEnabled, loginUrlWithError } from "@/app/lib/social-login";
 import { lineAuthorizeUrl, lineCallbackUrl } from "@/app/lib/line-auth";
 import {
@@ -29,9 +29,9 @@ import {
  * registered callback URL exactly and a `?next=` of ours would not survive.
  */
 export async function GET(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "oauth");
+  const allowed = await checkSharedRateLimit(request, "oauth");
 
-  if (!rateLimit.allowed) {
+  if (!allowed) {
     return NextResponse.redirect(
       loginUrlWithError(
         request,

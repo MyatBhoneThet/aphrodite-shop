@@ -49,7 +49,7 @@ function safeFields(body: unknown) {
 export async function PATCH(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "ads");
     const { id } = await context.params;
     const fields = safeFields(await readJsonBody(request));
     const ad = await updateHomepageAd(id, fields);

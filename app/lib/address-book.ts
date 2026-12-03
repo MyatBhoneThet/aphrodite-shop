@@ -10,8 +10,8 @@ export type SavedAddress = {
   address_line2: string | null;
   township: string;
   postal_code: string | null;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   accuracy_m: number | null;
   is_default: boolean;
   created_at: string;
@@ -33,12 +33,13 @@ export const savedAddressInputSchema = z.object({
     return township;
   }),
   postal_code: z.string().trim().max(20).optional().nullable(),
-  latitude: z.number().refine((value) => Number.isFinite(value)),
-  longitude: z.number().refine((value) => Number.isFinite(value)),
+  latitude: z.number().nullable().default(null),
+  longitude: z.number().nullable().default(null),
   accuracy_m: z.number().nonnegative().max(100000).optional().nullable(),
   is_default: z.boolean().optional().default(false),
 }).superRefine((value, context) => {
-  if (!isApproximatelyInYangon(value.latitude, value.longitude)) {
+  if (value.latitude === null && value.longitude === null && value.accuracy_m == null) return;
+  if (value.latitude === null || value.longitude === null || !isApproximatelyInYangon(value.latitude, value.longitude)) {
     context.addIssue({ code: "custom", path: ["latitude"], message: "Place the pin inside Yangon Region." });
   }
 });

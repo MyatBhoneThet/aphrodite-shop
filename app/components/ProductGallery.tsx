@@ -90,7 +90,7 @@ export default function ProductGallery({ product }: { product: Product }) {
               type="button"
               aria-label={text("Open product photo zoom")}
               onClick={openTouchZoom}
-              className="h-full w-full"
+              className="relative h-full w-full"
             >
               <img
                 key={imageUrl}
@@ -100,7 +100,7 @@ export default function ProductGallery({ product }: { product: Product }) {
                     ? `${product.name} — ${text(photo.label)}`
                     : `${product.name} — ${text("photo not yet available")}`
                 }
-                className="h-full w-full object-contain p-5 sm:p-8"
+                className="absolute inset-0 block h-full w-full object-contain p-5 sm:p-8"
                 onError={(event) => {
                   event.currentTarget.onerror = null;
                   event.currentTarget.src = PRODUCT_PLACEHOLDER;

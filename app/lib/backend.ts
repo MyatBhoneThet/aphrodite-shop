@@ -1,3 +1,5 @@
+import { rejectCompromisedPassword } from "./password-safety";
+import { canUseAdminPanel, type StaffPermission } from "./staff-permissions";
 import { activePromotion } from "./promotions";
 import { createHash, randomUUID } from "node:crypto";
 import { codReviewError } from "./cod-verification";
@@ -10,8 +12,11 @@ import { canCancelInstantly } from "./order-help";
 import { notifyOrderCustomer, notifyReturnCustomer, notifySupportReply } from "./notifications";
 import { getWholesaleRules } from "./wholesale-b2b";
 import { isApproximatelyInYangon, isMyanmarCountry, normalizeMyanmarRegion, normalizeYangonTownship } from "./delivery-country";
-import type { Product } from "../data/products";
-import { groupProductVariants, isSameVariantGroup, variantOptions } from "./product-variants";
+import { isStorefrontProductAvailable, type Product } from "../data/products";
+import { availableProductGrade } from "./product-grades";
+import { isSameVariantGroup, productVariant, variantOptions } from "./product-variants";
+import { laptopConditionOffers, laptopOfferModel } from "./laptop-offers";
+import { CATALOG_BATCH_SIZE } from "./catalog";
 import { pcBuildCompatibilityIssues } from "./pc-compatibility";
 import {
   checkoutOrderRpc,
@@ -109,6 +114,7 @@ import {
   selectProductBySourceKeyService,
   selectProducts,
   selectProductVariants,
+  selectLaptopOfferCandidates,
   selectProductsByIdsService,
   selectProductsService,
   selectProfileByIdService,
@@ -131,6 +137,7 @@ import {
   updateCustomerSettingsService,
   updateProfileWholesaleService,
   setProfileRoleService,
+  updateStaffPermissionsService,
   deleteAuthUserService,
   updateSupportConversation,
   updateTier,
@@ -181,14 +188,12 @@ import {
 } from "./product-alerts";
 import {
   expandPercentBands,
-  isB2BApproved,
   isTierEffective,
   isWholesaleApproved,
   priceLine,
   type PricingResult,
 } from "./pricing";
 import {
-  AppError,
   badRequest,
   conflict,
   forbidden,
@@ -207,7 +212,7 @@ import {
   type DeletedMarker,
 } from "./deleted-products";
 import { withSheetStockLock } from "./sheet-stock-lock";
-import { normalizeGallery } from "./product-gallery";
+import { normalizeGallery, productPhotos } from "./product-gallery";
 import { addProductThroughSheet, forgetSavedSheet } from "./product-sync";
 import { translate } from "./translations";
 import { isPrepaidMethod, type PaymentMethod } from "./payment-accounts";
@@ -220,8 +225,6 @@ import {
   isProductionSheetName,
   readSheetDeductionRecord,
   sheetDeductionRecord,
-  type LaptopSheetUnit,
-  type SheetProductInput,
   type SheetRestockItem,
 } from "./google-sheets";
 
@@ -270,9 +273,9 @@ function availableStock(row: Pick<ProductRow, "stock" | "stock_quantity">) {
 // ---------------------------------------------------------------------------
 // Product DTOs -- what each viewer is allowed to see.
 //
-// The legacy wholesale price and raw stock field are admin-only. Product
-// detail returns the sellable quantity for the picker. Wholesale customers
-// receive the tiers of their assigned price list as a separate field.
+// The legacy wholesale_price and the exact inventory count are admin-only;
+// public/API responses never include them. Wholesale customers receive the
+// tiers of THEIR assigned price list as a separate field.
 // ---------------------------------------------------------------------------
 
 export type PublicTier = { minQuantity: number; unitPrice: number };
@@ -286,16 +289,24 @@ export type PublicProduct = Omit<Product, "wholesalePrice" | "stockQuantity"> & 
 export function productDTO(
   product: Product,
   viewer: CurrentUser | null,
-  tiers?: PriceTierRow[]
+  tiers?: PriceTierRow[],
+  inventoryView = false
 ): PublicProduct {
   const { wholesalePrice, stockQuantity, ...publicFields } = product;
+  const fields = viewer?.role === "admin"
+    ? { ...publicFields, wholesalePrice, stockQuantity }
+    : viewer?.role === "staff" ? { ...publicFields, stockQuantity } : publicFields;
+  if (inventoryView) return fields;
 
-  if (viewer?.role === "admin") {
-    return { ...publicFields, wholesalePrice, stockQuantity };
-  }
-
-  if (viewer?.role === "staff") {
-    return { ...publicFields, stockQuantity };
+  const { imageSheetGallery, ...fullSpecs } = product.fullSpecs ?? {};
+  const linkedPhotos = isStorefrontProductAvailable(product) ? normalizeGallery(imageSheetGallery) : [];
+  const displayProduct = { ...fields, fullSpecs };
+  if (linkedPhotos.length) {
+    const savedPhotos = productPhotos(product);
+    const keepUnitPhotosFirst = availableProductGrade(product) === "clearance-b" && fullSpecs.galleryManagedBy === "admin";
+    const gallery = normalizeGallery(keepUnitPhotosFirst ? [...savedPhotos, ...linkedPhotos] : [...linkedPhotos, ...savedPhotos]);
+    displayProduct.image = gallery[0].url;
+    displayProduct.fullSpecs = { ...fullSpecs, gallery };
   }
 
   const now = new Date();
@@ -308,40 +319,35 @@ export function productDTO(
       unitPrice: promo ? Math.min(tier.unit_price, promo.price) : tier.unit_price,
     }));
 
-  const unitTier = visibleTiers.find((tier) => tier.minQuantity === 1);
   return visibleTiers.length > 0
-    ? { ...publicFields, ...(unitTier ? { customerPrice: unitTier.unitPrice } : {}), tiers: visibleTiers }
-    : publicFields;
+    ? { ...displayProduct, tiers: visibleTiers }
+    : displayProduct;
 }
 
 // ---------------------------------------------------------------------------
-// Customer price context -- the ONLY place price-list entitlement is derived.
+// Wholesale pricing context -- the ONLY place entitlement is derived.
 // Profile data comes from requireUserFromRequest (a fresh DB read per
 // request), never from anything the browser claims.
 // ---------------------------------------------------------------------------
 
-export type CustomerPricingContext = {
-  kind: "wholesale" | "b2b";
+export type WholesaleContext = {
   priceList: PriceListRow;
   tiersByProduct: Map<number, PriceTierRow[]>;
   /** "% off retail" bands for this list: list-wide rows plus any per-product
    *  overrides. Empty for lists that still use fixed per-product prices. */
   percentBands: PercentBandRow[];
-  /** Wholesale order rules; B2B account orders use standard checkout terms. */
-  rules: WholesaleRules | null;
+  /** Minimum order and pay-first rules for wholesale orders. */
+  rules: WholesaleRules;
 };
 
-export async function customerPricingContext(
+export async function wholesaleContext(
   user: CurrentUser | null,
   productIds: number[]
-): Promise<CustomerPricingContext | null> {
-  if (!user) return null;
-  const wholesale = isWholesaleApproved(user.profile);
-  const b2b = isB2BApproved(user.profile);
-  if (!wholesale && !b2b) return null;
+): Promise<WholesaleContext | null> {
+  if (!user || !isWholesaleApproved(user.profile)) return null;
 
   // Optional: hold wholesale prices back until an admin has verified the business licence.
-  if (wholesale && licenceRequired()) {
+  if (licenceRequired()) {
     const company = await selectCompanyDetails(user.id).catch(() => null);
     if (company?.licence_status !== "verified") return null;
   }
@@ -352,7 +358,6 @@ export async function customerPricingContext(
   );
 
   if (!priceList || !priceList.is_active) return null;
-  if (b2b && priceList.name !== "Sheet B2B (MMK)") return null;
 
   const tiersByProduct = new Map<number, PriceTierRow[]>();
 
@@ -369,19 +374,13 @@ export async function customerPricingContext(
     tiersByProduct.set(tier.product_id, list);
   }
 
-  return {
-    kind: b2b ? "b2b" : "wholesale",
-    priceList,
-    tiersByProduct,
-    percentBands,
-    rules: wholesale ? await getWholesaleRules() : null,
-  };
+  return { priceList, tiersByProduct, percentBands, rules: await getWholesaleRules() };
 }
 
 function cartResponse(
   rows: CartItemRow[],
   user: CurrentUser | null,
-  context: CustomerPricingContext | null
+  context: WholesaleContext | null
 ): CartSummary {
   const items = rows.flatMap((row) => {
     if (!row.products) return [];
@@ -395,7 +394,6 @@ function cartResponse(
       tiers,
       percentBands: context?.percentBands ?? [],
       productId: product.id,
-      tierLabel: context?.kind === "b2b" ? "B2B price" : "Wholesale tier",
     });
     // The visible tier ladder must show percentage bands too, otherwise a
     // customer on a "% off retail" list would see an empty price table.
@@ -439,23 +437,23 @@ function cartResponse(
     totalQuantity: items.reduce((sum, item) => sum + item.quantity, 0),
     retailSubtotal,
     totalSavings: items.reduce((sum, item) => sum + item.pricing.savings, 0),
-    wholesale: context?.kind === "wholesale",
+    wholesale: context !== null,
     minimumOrder:
-      context?.kind === "wholesale" && context.rules && (context.rules.minAmount > 0 || context.rules.minUnits > 0)
+      context && (context.rules.minAmount > 0 || context.rules.minUnits > 0)
         ? { minAmount: context.rules.minAmount, minUnits: context.rules.minUnits }
         : null,
-    prepayRequired: Boolean(context?.kind === "wholesale" && context.rules?.prepayRequired),
+    prepayRequired: Boolean(context?.rules.prepayRequired),
   };
 }
 
-function wishlistResponse(rows: WishlistItemRow[], context: CustomerPricingContext | null) {
+function wishlistResponse(rows: WishlistItemRow[]) {
   return rows.flatMap((row) =>
     row.products
       ? [
           {
             id: row.id,
             product_id: row.product_id,
-            product: productDTO(mapProductRow(row.products), null, context?.tiersByProduct.get(row.product_id)),
+            product: productDTO(mapProductRow(row.products), null),
             created_at: row.created_at,
           },
         ]
@@ -563,7 +561,6 @@ function customerSettingsResponse(
     account: {
       role: profile.role,
       wholesale_status: profile.wholesale_status,
-      b2b_status: profile.b2b_status,
       price_list_id: profile.price_list_id,
       price_list_name: priceListName,
     },
@@ -668,6 +665,7 @@ export async function changeCustomerPassword(
     throw badRequest("Current password is incorrect.");
   }
 
+  await rejectCompromisedPassword(newPassword);
   try {
     await updateUserPassword(user.accessToken, newPassword);
     return { ok: true };
@@ -703,23 +701,21 @@ export async function getProducts(filters: {
   return rows.map(mapProductRow);
 }
 
-export async function getProductById(id: number, { includeAvailability = false } = {}) {
-  const row = includeAvailability ? await selectProductById(id, { includeAvailability }) : await selectProductById(id);
-  if (!row) return null;
-  const product = mapProductRow(row);
-  if (includeAvailability && row.stock_quantity != null) product.availableQuantity = availableStock(row);
-  return product;
+export async function getProductById(id: number) {
+  const row = await selectProductById(id);
+  return row ? mapProductRow(row) : null;
 }
 
 async function getProductByIdService(id: number) {
-  const row = await selectProductByIdService(id, { storefront: true });
+  const row = await selectProductByIdService(id);
   return row ? mapProductRow(row) : null;
 }
 
 export async function getRelatedProducts(product: Product) {
-  const products = await getProducts({ type: product.type });
-  return groupProductVariants(products.filter(item => !isSameVariantGroup(item, product)))
-    .slice(0, 3).map(group => group.product);
+  return (await getProducts({ type: product.type }))
+    // Another version of the same model is offered by the version buttons.
+    .filter((item) => item.id !== product.id && !isSameVariantGroup(item, product))
+    .slice(0, 3);
 }
 
 // Viewer-aware product listing: admins get the full record (incl. legacy
@@ -727,36 +723,30 @@ export async function getRelatedProducts(product: Product) {
 // own tiers attached, everyone else gets the public shape only.
 export async function getProductsForViewer(
   viewer: CurrentUser | null,
-  filters: Parameters<typeof getProducts>[0] & { adminPhotos?: boolean } = {}
+  filters: Parameters<typeof getProducts>[0] & { includeUnavailable?: boolean } = {},
+  compact = false,
 ) {
-  const products = (viewer?.role === "admin" || viewer?.role === "staff"
-    ? await selectProductsService({
-        search: filters.search ?? filters.query,
-        type: filters.type,
-        category: filters.category,
-        sourceSheet: filters.sourceSheet,
-        stock: filters.stock ?? (filters.inStock ? "In Stock" : null),
-        limit: filters.limit,
-        offset: filters.offset,
-        adminPhotos: filters.adminPhotos,
-      })
-    : await selectProducts({
-        search: filters.search ?? filters.query,
-        type: filters.type,
-        category: filters.category,
-        sourceSheet: filters.sourceSheet,
-        stock: filters.stock ?? (filters.inStock || process.env.STOREFRONT_IN_STOCK_ONLY === "true" ? "In Stock" : null),
-        limit: filters.limit,
-        offset: filters.offset,
-      })).map(mapProductRow);
-  const context = await customerPricingContext(
+  const maxPageSize = compact ? CATALOG_BATCH_SIZE : undefined;
+  const backoffice = canUseAdminPanel(viewer?.role, viewer?.profile?.staff_permissions, "products");
+  const select = backoffice ? selectProductsService : selectProducts;
+  const products = (await select({
+    search: filters.search ?? filters.query,
+    type: filters.type,
+    category: filters.category,
+    sourceSheet: filters.sourceSheet,
+    stock: filters.stock ?? (filters.inStock ? "In Stock" : null),
+    storefront: !backoffice || !filters.includeUnavailable,
+    limit: filters.limit,
+    offset: filters.offset,
+  }, maxPageSize)).map(mapProductRow);
+  const context = await wholesaleContext(
     viewer,
     products.map((product) => product.id)
   );
 
   return products.map((product) =>
-    viewer?.role === "admin" || viewer?.role === "staff"
-      ? productDTO(product, viewer)
+    backoffice
+      ? productDTO(product, viewer, undefined, filters.includeUnavailable === true)
       : productDTO(product, null, context?.tiersByProduct.get(product.id))
   );
 }
@@ -766,22 +756,33 @@ export async function getProductForViewer(
   id: number,
   quantity = 1
 ) {
+  const backoffice = canUseAdminPanel(viewer?.role, viewer?.profile?.staff_permissions, "products");
   let product =
-    viewer?.role === "admin" || viewer?.role === "staff"
+    backoffice
       ? await getProductByIdService(id)
-      : await getProductById(id, { includeAvailability: true });
+      : await getProductById(id);
 
   if (!product) return null;
 
   const replacement = Number(product.fullSpecs?.replacementProductId);
   if (Number.isInteger(replacement) && replacement > 0 && replacement !== id) {
     id = replacement;
-    product = viewer?.role === "admin" || viewer?.role === "staff"
-      ? await getProductByIdService(id) : await getProductById(id, { includeAvailability: true });
+    product = backoffice
+      ? await getProductByIdService(id) : await getProductById(id);
     if (!product) return null;
   }
 
-  const context = await customerPricingContext(viewer, [id]);
+  if (!backoffice && !isStorefrontProductAvailable(product)) return null;
+
+  const offerModel = laptopOfferModel(product);
+  const variant = productVariant(product);
+  const [related, versions, offerRows] = await Promise.all([
+    getRelatedProducts(product),
+    variant ? selectProductVariants(variant.group) : Promise.resolve([]),
+    offerModel ? selectLaptopOfferCandidates(offerModel) : Promise.resolve([]),
+  ]);
+  const offers = offerRows.map(mapProductRow);
+  const context = await wholesaleContext(viewer, [...new Set([id, ...offers.map((offer) => offer.id)])]);
   const tiers = context?.tiersByProduct.get(id) ?? [];
   const pricing = priceLine({
     retailPrice: product.price,
@@ -790,22 +791,7 @@ export async function getProductForViewer(
     tiers,
     percentBands: context?.percentBands ?? [],
     productId: id,
-    tierLabel: context?.kind === "b2b" ? "B2B price" : "Wholesale tier",
   });
-
-  const [related, versions] = await Promise.all([
-    getRelatedProducts(product),
-    selectProductVariants(product),
-  ]);
-  const versionProducts = versions.map(mapProductRow)
-    .filter(item => item.id !== product.id && isSameVariantGroup(item, product));
-  const [versionContext, relatedContext] = await Promise.all([
-    customerPricingContext(viewer, versionProducts.map((item) => item.id)),
-    customerPricingContext(viewer, related.map((item) => item.id)),
-  ]);
-  const otherVersions = versionProducts.map((item) =>
-    productDTO(item, null, versionContext?.tiersByProduct.get(item.id))
-  );
 
   // Percentage bands are part of the visible ladder as well (see cartResponse).
   const ladder = context
@@ -823,14 +809,19 @@ export async function getProductForViewer(
         ? productDTO(product, viewer)
         : productDTO(product, null, ladder),
     pricing,
-    wholesale: context?.kind === "wholesale",
-    relatedProducts: related.map((item) => productDTO(item, null, relatedContext?.tiersByProduct.get(item.id))),
+    wholesale: context !== null,
+    relatedProducts: related.map((item) => productDTO(item, null)),
     // Versions of the same model the customer can switch between (256 GB /
     // 512 GB). Each is its own product with its own stock.
-    variants: variantOptions([
-      productDTO(product, null, tiers),
-      ...otherVersions,
-    ], product.id),
+    variants: variantOptions(versions.map(mapProductRow)),
+    conditionOffers: laptopConditionOffers(product, offers, (offer) => priceLine({
+      retailPrice: offer.price,
+      promotion: offer.fullSpecs?.promotion,
+      quantity: 1,
+      tiers: context?.tiersByProduct.get(offer.id) ?? [],
+      percentBands: context?.percentBands ?? [],
+      productId: offer.id,
+    }).unitPrice),
   };
 }
 
@@ -859,16 +850,16 @@ export async function getRecentlyViewedProducts(user: CurrentUser) {
   try {
     const history = await selectRecentlyViewedRows(user.id, 8);
     const productIds = history.map((row) => row.product_id);
-    const rows = await selectProductsByIdsService(productIds, { storefront: true });
+    const rows = await selectProductsByIdsService(productIds);
     const productsById = new Map(
       rows.map((row) => [row.id, mapProductRow(row)])
     );
-    const context = await customerPricingContext(user, productIds);
+    const context = await wholesaleContext(user, productIds);
 
     return history.flatMap((entry) => {
       const product = productsById.get(entry.product_id);
 
-      return product
+      return product && isStorefrontProductAvailable(product)
         ? [
             {
               viewed_at: entry.viewed_at,
@@ -921,7 +912,7 @@ export async function adminPricePreview(
   user: CurrentUser,
   params: { productId: number; quantity: number; priceListId?: string | null }
 ) {
-  requireAdmin(user);
+  requireBackoffice(user, "pricing");
 
   const productRow = await selectProductById(params.productId);
 
@@ -931,9 +922,10 @@ export async function adminPricePreview(
 
   let tiers: PriceTierRow[] = [];
   let percentBands: PercentBandRow[] = [];
+  const pricingReadToken = user.role === "staff" ? undefined : user.accessToken;
 
   if (params.priceListId) {
-    const priceList = await selectPriceListById(params.priceListId, user.accessToken);
+    const priceList = await selectPriceListById(params.priceListId, pricingReadToken);
 
     if (!priceList) {
       throw notFound("Price list not found.");
@@ -942,8 +934,8 @@ export async function adminPricePreview(
     // Mirror production behavior: an inactive list never discounts.
     if (priceList.is_active) {
       [tiers, percentBands] = await Promise.all([
-        selectTiersForProducts(priceList.id, [params.productId], user.accessToken),
-        selectPercentBandsForList(priceList.id, [params.productId], user.accessToken),
+        selectTiersForProducts(priceList.id, [params.productId], pricingReadToken),
+        selectPercentBandsForList(priceList.id, [params.productId], pricingReadToken),
       ]);
     }
   }
@@ -958,9 +950,7 @@ export async function adminPricePreview(
   });
 }
 
-type NewProduct = Partial<Product> & Pick<SheetProductInput, "laptopUnit" | "sheetFields">;
-
-export async function createProduct(user: CurrentUser, product: NewProduct) {
+export async function createProduct(user: CurrentUser, product: Partial<Product>) {
   requireAdmin(user);
   const row = hasGoogleSheetsConfig()
     ? await createSheetProduct(product)
@@ -980,7 +970,7 @@ export async function createProduct(user: CurrentUser, product: NewProduct) {
  * then creates it on the website, exactly like a row typed into the sheet.
  * Photos and the legacy wholesale price are website-only and are added after.
  */
-async function createSheetProduct(product: NewProduct) {
+async function createSheetProduct(product: Partial<Product>) {
   const sheet = isProductionSheetName(product.sourceSheet)
     ? product.sourceSheet
     : product.type === "laptop"
@@ -996,8 +986,6 @@ async function createSheetProduct(product: NewProduct) {
       product.stock === "Out of Stock" ? 0 : Math.max(0, product.stockQuantity ?? 0),
     specs: product.specs,
     fullSpecs: product.fullSpecs,
-    laptopUnit: product.laptopUnit,
-    sheetFields: product.sheetFields,
   });
 
   const synced = await selectProductBySourceKeyService(sourceKey);
@@ -1038,7 +1026,7 @@ export async function patchProduct(
   id: number,
   product: Partial<Product>
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "products");
   let editableProduct = { ...product };
   if (user.role === "staff") {
     // Staff keep the shelves honest, they do not set prices: only the stock
@@ -1062,7 +1050,6 @@ export async function patchProduct(
 async function saveProduct(user: CurrentUser, id: number, product: Partial<Product>) {
   let sheetStock: AdminStockSheetUpdate | null = null;
   let sheetSourceKey: string | null = null;
-  let sheetUnits: LaptopSheetUnit[] | undefined;
   let previousWebsiteQuantity = 0;
   const before = await selectProductByIdService(id).catch(() => null);
 
@@ -1085,7 +1072,6 @@ async function saveProduct(user: CurrentUser, id: number, product: Partial<Produ
       try {
         result = await setSheetProductQuantity(existing.source_key, target);
       } catch (error) {
-        if (error instanceof AppError && error.status === 400) throw error;
         console.error("[products] stock write to the Google Sheet failed", {
           product_id: id,
           error: error instanceof Error ? error.message : String(error),
@@ -1108,13 +1094,12 @@ async function saveProduct(user: CurrentUser, id: number, product: Partial<Produ
         sheetQuantityAfter: result.sheetQuantityAfter,
         warning: null,
       };
-      sheetUnits = result.sheetUnits;
     }
   }
 
   // If this save fails after the sheet write, the sync baseline is untouched,
   // so the next sync applies the sheet's change and the website catches up.
-  const row = sheetUnits ? await updateProduct(id, product, { sheetUnits }) : await updateProduct(id, product);
+  const row = await updateProduct(id, product);
   if (!row) return null;
 
   if (sheetStock && sheetSourceKey) {
@@ -1379,7 +1364,7 @@ export async function purgeExpiredDeletedProducts(now = new Date(), limit = 10) 
 
 export async function getCart(user: CurrentUser) {
   const rows = await selectCart(user.id, user.accessToken);
-  const context = await customerPricingContext(
+  const context = await wholesaleContext(
     user,
     rows.map((row) => row.product_id)
   );
@@ -1696,9 +1681,7 @@ export async function clearUserCart(user: CurrentUser) {
 }
 
 export async function getWishlist(user: CurrentUser) {
-  const rows = await selectWishlist(user.id, user.accessToken);
-  const context = await customerPricingContext(user, rows.map((row) => row.product_id));
-  return wishlistResponse(rows, context);
+  return wishlistResponse(await selectWishlist(user.id, user.accessToken));
 }
 
 export async function addWishlistItem(user: CurrentUser, productId: number) {
@@ -1738,7 +1721,7 @@ export async function removeWishlistItem(user: CurrentUser, id: string) {
  * storefront therefore never has to poll. The same comparison is used by the
  * catalogue synchronization job to send opted-in email notifications.
  */
-function productAlertResponse(rows: ProductAlertRow[], context: CustomerPricingContext | null = null) {
+function productAlertResponse(rows: ProductAlertRow[]) {
   return rows.flatMap((row) => {
     if (!row.products) return [];
 
@@ -1759,7 +1742,7 @@ function productAlertResponse(rows: ProductAlertRow[], context: CustomerPricingC
     return [
       {
         ...alert,
-        product: productDTO(product, null, context?.tiersByProduct.get(product.id)),
+        product: productDTO(product, null),
         status: evaluateAlert(alert, product),
       },
     ];
@@ -1767,9 +1750,7 @@ function productAlertResponse(rows: ProductAlertRow[], context: CustomerPricingC
 }
 
 export async function getProductAlerts(user: CurrentUser) {
-  const rows = await selectProductAlerts(user.id);
-  const context = await customerPricingContext(user, rows.map((row) => row.product_id));
-  return productAlertResponse(rows, context);
+  return productAlertResponse(await selectProductAlerts(user.id));
 }
 
 export async function addProductAlert(
@@ -1813,6 +1794,7 @@ export async function getOrders(
   user: CurrentUser,
   pagination: { limit?: number | null; offset?: number | null } = {}
 ) {
+  if (user.role === "staff") requireBackoffice(user, "orders");
   const orders = await selectOrders(user, pagination);
 
   if (user.role === "staff") return orders.map(staffOrderResponse);
@@ -1854,6 +1836,7 @@ export async function getOrders(
 }
 
 export async function getOrder(user: CurrentUser, id: string) {
+  if (user.role === "staff") requireBackoffice(user, "orders");
   const order = await selectOrderById(user, id);
   return order
     ? user.role === "staff"
@@ -1953,7 +1936,7 @@ export async function createOrder(
   const productRows = await selectProductsByIdsService(selectedProducts);
   const productsById = new Map(productRows.map((row) => [row.id, row]));
 
-  const context = await customerPricingContext(user, selectedProducts);
+  const context = await wholesaleContext(user, selectedProducts);
 
   const lines = selectedProducts.map((productId) => {
     const quantity = quantityByProduct.get(productId) ?? 0;
@@ -1984,7 +1967,6 @@ export async function createOrder(
       tiers: context?.tiersByProduct.get(productId) ?? [],
       percentBands: context?.percentBands ?? [],
       productId,
-      tierLabel: context?.kind === "b2b" ? "B2B price" : "Wholesale tier",
     });
 
     return {
@@ -2015,7 +1997,7 @@ export async function createOrder(
   const prepaid = isPrepaidMethod(paymentMethod);
 
   // Wholesale terms: a minimum order, and (by default) pay by bank transfer first.
-  if (context?.kind === "wholesale" && context.rules) {
+  if (context) {
     const problem = wholesaleOrderProblem(context.rules, {
       total: totalAmount,
       units: lines.reduce((sum, line) => sum + line.quantity, 0),
@@ -2051,7 +2033,7 @@ export async function createOrder(
 
   // The buyer's purchase-order number is only for wholesale accounts. The order
   // is already committed, so a failure here is logged, never reported as a failed checkout.
-  if (context?.kind === "wholesale" && body.po_number) {
+  if (context && body.po_number) {
     await updateOrderPoNumber(result.order_id, body.po_number).catch((error) =>
       console.error("[orders] could not save the PO number", { order_id: result.order_id, error: error instanceof Error ? error.message : String(error) })
     );
@@ -2479,115 +2461,39 @@ export async function adminListWholesaleAccounts(
   user: CurrentUser,
   filters: { search?: string | null; wholesaleOnly?: boolean } = {}
 ) {
-  requireAdmin(user);
+  requireBackoffice(user, "wholesale");
   return selectCustomerProfiles(filters);
 }
 
-export async function adminListB2BAccounts(user: CurrentUser, search?: string | null) {
-  requireAdmin(user);
-  return selectCustomerProfiles({ search, b2bCandidates: true });
+function staffAccount(profile: Profile) {
+  const { id, email, full_name, created_at, staff_permissions } = profile;
+  return { id, email, full_name, created_at, staff_permissions };
 }
 
-export async function adminUpdateB2BAccount(
-  user: CurrentUser,
-  targetUserId: string,
-  action: "grant" | "revoke" | "suspend" | "reactivate"
-) {
-  requireAdmin(user);
-  if (targetUserId === user.id) throw forbidden("You cannot grant B2B access to your own account.");
-
-  const profile = await selectProfileByIdService(targetUserId);
-  if (!profile || profile.role !== "normal") throw notFound("Retail customer not found.");
-
-  if (action === "grant") {
-    if (profile.b2b_status === "approved") throw conflict("This customer already has B2B access.");
-    if (profile.b2b_status === "suspended") throw conflict("Reactivate the suspended B2B account instead.");
-    if (profile.wholesale_status !== "not_applied" || profile.business_verified_at) {
-      throw conflict("Wholesale accounts use the separate Wholesale Accounts controls.");
-    }
-
-    const list = (await selectPriceLists(user.accessToken)).find(
-      (candidate) => candidate.name === "Sheet B2B (MMK)" && candidate.is_active
-    );
-    if (!list) throw badRequest("The active Sheet B2B (MMK) price list is missing. Apply the B2B accounts migration and sync products first.");
-
-    const updated = await updateProfileWholesaleService(targetUserId, {
-      b2b_status: "approved",
-      price_list_id: list.id,
-    });
-    await insertAuditLog({
-      actor_id: user.id,
-      action: "b2b.account.grant",
-      target_type: "profile",
-      target_id: targetUserId,
-      previous_data: { b2b_status: profile.b2b_status, price_list_id: profile.price_list_id },
-      new_data: { b2b_status: "approved", price_list_id: list.id },
-    });
-    return updated;
+function handleStaffPermissionWriteError(error: unknown): never {
+  if (error instanceof Error && error.message.includes("profiles_staff_permissions_check")) {
+    throw serviceUnavailable("Apply the expand_staff_work_areas database migration before saving these permissions.");
   }
-
-  if (action === "revoke") {
-    if (profile.b2b_status === "not_applied") throw conflict("This customer has no B2B access to revoke.");
-    const updated = await updateProfileWholesaleService(targetUserId, {
-      b2b_status: "not_applied",
-      price_list_id: null,
-    });
-    await insertAuditLog({
-      actor_id: user.id,
-      action: "b2b.account.revoke",
-      target_type: "profile",
-      target_id: targetUserId,
-      previous_data: { b2b_status: profile.b2b_status, price_list_id: profile.price_list_id },
-      new_data: { b2b_status: "not_applied", price_list_id: null },
-    });
-    return updated;
-  }
-
-  if (action === "suspend") {
-    if (profile.b2b_status !== "approved") throw conflict("Only an active B2B account can be suspended.");
-    const updated = await updateProfileWholesaleService(targetUserId, { b2b_status: "suspended" });
-    await insertAuditLog({
-      actor_id: user.id,
-      action: "b2b.account.suspend",
-      target_type: "profile",
-      target_id: targetUserId,
-      previous_data: { b2b_status: profile.b2b_status },
-      new_data: { b2b_status: "suspended" },
-    });
-    return updated;
-  }
-
-  if (profile.b2b_status !== "suspended") throw conflict("Only a suspended B2B account can be reactivated.");
-  const list = profile.price_list_id ? await selectPriceListById(profile.price_list_id, user.accessToken) : null;
-  if (!list || !list.is_active || list.name !== "Sheet B2B (MMK)") {
-    throw conflict("The B2B price list is inactive. Activate Sheet B2B (MMK) before reactivating this account.");
-  }
-  const updated = await updateProfileWholesaleService(targetUserId, { b2b_status: "approved" });
-  await insertAuditLog({
-    actor_id: user.id,
-    action: "b2b.account.reactivate",
-    target_type: "profile",
-    target_id: targetUserId,
-    previous_data: { b2b_status: profile.b2b_status },
-    new_data: { b2b_status: "approved" },
-  });
-  return updated;
+  throw error;
 }
 
 export async function adminListStaff(user: CurrentUser) {
   requireAdmin(user);
-  return selectStaffProfiles();
+  return (await selectStaffProfiles()).map(staffAccount);
 }
 
-export async function adminGrantStaff(user: CurrentUser, email: string) {
+export async function adminGrantStaff(user: CurrentUser, email: string, permissions?: StaffPermission[]) {
   requireAdmin(user);
   requireFreshAuth(user);
   const normalizedEmail = email.trim().toLowerCase();
   const profile = await selectProfileByEmailService(normalizedEmail);
   if (!profile) throw notFound("No account exists with that email address.");
   if (profile.role === "admin") throw conflict("Administrators already have full access.");
+  if (profile.role === "staff") throw conflict("This account already has staff access. Edit its permissions below.");
 
-  const updated = await setProfileRoleService(profile.id, "staff");
+  const updated = permissions === undefined
+    ? await setProfileRoleService(profile.id, "staff")
+    : await setProfileRoleService(profile.id, "staff", permissions).catch(handleStaffPermissionWriteError);
   if (!updated) throw notFound("Account not found.");
   await insertAuditLog({
     actor_id: user.id,
@@ -2595,9 +2501,17 @@ export async function adminGrantStaff(user: CurrentUser, email: string) {
     target_type: "profile",
     target_id: profile.id,
     previous_data: { role: profile.role },
-    new_data: { role: "staff" },
+    new_data: { role: "staff", staff_permissions: permissions ?? null },
   });
-  return updated;
+  return staffAccount(updated);
+}
+
+export async function adminSetStaffPermissions(user: CurrentUser, staffId: string, permissions: StaffPermission[]) {
+  requireAdmin(user);
+  requireFreshAuth(user);
+  const updated = await updateStaffPermissionsService(user.id, staffId, permissions).catch(handleStaffPermissionWriteError);
+  if (!updated) throw notFound("Staff account not found.");
+  return staffAccount(updated);
 }
 
 export async function adminDeleteStaff(user: CurrentUser, staffId: string) {
@@ -2622,9 +2536,9 @@ async function resolveDefaultPriceListId(user: CurrentUser) {
   const lists = await selectPriceLists(user.accessToken);
   const standard =
     lists.find(
-      (list) => list.name === "Wholesale (% off retail)" && list.is_active
+      (list) => list.name === "B2B Wholesale (% off retail)" && list.is_active
     ) ??
-    lists.find((list) => list.name === "Sheet Wholesale (MMK)" && list.is_active) ??
+    lists.find((list) => list.name === "Sheet B2B (MMK)" && list.is_active) ??
     lists.find((list) => list.name === "Standard Wholesale" && list.is_active) ??
     lists.find((list) => list.is_active);
 
@@ -2657,7 +2571,7 @@ export async function adminUpdateWholesaleAccount(
 
   if (update.action === "grant") {
     if (!update.business_verified || update.business_name.trim().length < 2 || update.business_review_note.trim().length < 10) {
-      throw badRequest("Verify the business name, business contact and reseller purpose before granting wholesale access.");
+      throw badRequest("Verify the business name, business contact and reseller purpose before granting B2B access.");
     }
     // Four-eyes guard: an admin must not grant wholesale to their own
     // account, and admin accounts stay admin accounts.
@@ -2667,10 +2581,6 @@ export async function adminUpdateWholesaleAccount(
 
     if (profile.role === "admin") {
       throw conflict("Admin accounts cannot be converted to wholesale.");
-    }
-
-    if (profile.b2b_status === "approved" || profile.b2b_status === "suspended") {
-      throw conflict("Remove B2B account access before granting a Wholesale account.");
     }
 
     if (profile.wholesale_status !== "not_applied" && profile.business_verified_at) {
@@ -2774,7 +2684,7 @@ export async function adminUpdateWholesaleAccount(
   }
 
   if (update.action === "reactivate") {
-    if (!profile.business_verified_at) throw conflict("Verify this business again before reactivating Wholesale access.");
+    if (!profile.business_verified_at) throw conflict("Verify this business again before reactivating B2B access.");
     if (profile.wholesale_status !== "suspended") {
       throw conflict("Only a suspended wholesale account can be reactivated.");
     }
@@ -2825,8 +2735,8 @@ export async function adminUpdateWholesaleAccount(
 // ---------------------------------------------------------------------------
 
 export async function adminListPriceLists(user: CurrentUser) {
-  requireAdmin(user);
-  return selectPriceLists(user.accessToken);
+  requireBackoffice(user, "pricing");
+  return selectPriceLists(user.role === "staff" ? undefined : user.accessToken);
 }
 
 export async function adminCreatePriceList(
@@ -2900,8 +2810,8 @@ export async function adminListTiers(
   user: CurrentUser,
   filters: { priceListId?: string | null; productId?: number | null }
 ) {
-  requireAdmin(user);
-  return selectTiersAdmin(filters, user.accessToken);
+  requireBackoffice(user, "pricing");
+  return selectTiersAdmin(filters, user.role === "staff" ? undefined : user.accessToken);
 }
 
 export type TierAdminInput = {
@@ -3072,7 +2982,7 @@ export async function saveCourierDetails(
   id: string,
   input: { courier_name: string; tracking_number: string; estimated_delivery_at?: string | null }
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "orders");
   const existing = await selectOrderById(user, id);
   if (!existing) return null;
   if (existing.status === "cancelled" || existing.status === "returned") {
@@ -3105,7 +3015,7 @@ export async function patchOrderStatus(
   id: string,
   status: Extract<OrderStatus, "pending" | "confirmed" | "shipped" | "delivered">
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "orders");
   if (user.role === "staff" && !STAFF_STATUS_TARGETS.has(status)) {
     throw forbidden("Only an administrator can approve an order.");
   }
@@ -3191,7 +3101,7 @@ export async function advanceOrderDeliveryProgress(
   id: string,
   stage: Exclude<DeliveryProgressStage, "order_placed">
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "orders");
   if (user.role === "staff" && stage === "verified") {
     throw forbidden("Only an administrator can verify an order.");
   }
@@ -3587,6 +3497,7 @@ export async function addPaymentSlip(
   file: File,
   note: string | null
 ) {
+  if (user.role === "staff") requireBackoffice(user, "orders");
   const order = await selectOrderById(user, orderId);
   if (!order) throw notFound("Order not found.");
   if (!isPrepaidMethod(order.payment_method)) {
@@ -3628,6 +3539,7 @@ export async function addPaymentSlip(
 
 /** Short-lived signed link to one slip: the customer's own, or any for an admin. */
 export async function getPaymentSlipUrl(user: CurrentUser, orderId: string, slipId: string) {
+  if (user.role === "staff") requireBackoffice(user, "orders", "queue");
   const [order, slip] = await Promise.all([
     selectOrderById(user, orderId),
     selectPaymentSlipById(slipId),
@@ -3657,7 +3569,7 @@ export async function verifyOrderPayment(
     correction_reason?: PaymentCorrectionReason | null;
   }
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "orders");
 
   const existing = await selectOrderById(user, id);
   if (!existing) return null;
@@ -3757,7 +3669,7 @@ export async function recordFailedDeliveryAttempt(
     admin_note?: string | null;
   }
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "orders");
 
   const existing = await selectOrderById(user, id);
   if (!existing) return null;
@@ -3915,6 +3827,7 @@ export async function requestOrderAction(
         evidence_attestation: true;
       }
 ) {
+  requireCustomerAccount(user);
   const existing = await selectOrderById(user, id);
   if (!existing) return null;
 
@@ -4097,10 +4010,7 @@ async function restoreSheetStockLocked(actorId: string, order: OrderRow) {
     // the same amount; otherwise the next sync would add them to the store's
     // stock a second time.
     await adjustSheetStockBaselines(
-      updates.filter(update => update.cells.length > 0).map(update => ({
-        sourceKey: update.sourceKey,
-        delta: update.availabilityDelta ?? update.cells.reduce((sum, cell) => sum + cell.to - cell.from, 0),
-      }))
+      written.map((entry) => ({ sourceKey: entry.sourceKey, delta: entry.quantity }))
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -4386,6 +4296,7 @@ export async function addReturnEvidence(
   file: File,
   evidenceKind: ReturnEvidenceKind
 ) {
+  if (user.role === "staff") requireBackoffice(user, "queue");
   const order = await selectOrderById(user, orderId);
   if (!order) throw notFound("Order not found.");
   if (order.status !== "delivered" || !order.delivered_at) {
@@ -4420,6 +4331,7 @@ export async function getReturnEvidenceUrl(
   orderId: string,
   evidenceId: string
 ) {
+  if (user.role === "staff") requireBackoffice(user, "queue", "orders");
   const [order, evidence] = await Promise.all([
     selectOrderById(user, orderId),
     selectReturnEvidenceById(evidenceId),
@@ -4509,7 +4421,7 @@ export async function openOrderHelpCase(
 }
 
 export async function listAdminHelpCases(user: CurrentUser) {
-  requireBackoffice(user);
+  requireBackoffice(user, "queue");
   const cases = await selectHelpCases();
   return user.role === "staff"
     ? cases.map(({ profiles, ...helpCase }) => ({
@@ -4525,7 +4437,7 @@ export async function listAdminHelpCases(user: CurrentUser) {
  * any return requests on that order, and the chat.
  */
 export async function getAdminHelpCase(user: CurrentUser, caseId: string) {
-  requireBackoffice(user);
+  requireBackoffice(user, "queue");
 
   const helpCase = await selectHelpCaseById(caseId);
   if (!helpCase) throw notFound("Help case not found.");
@@ -4556,7 +4468,7 @@ export async function updateHelpCase(
   caseId: string,
   input: { status: HelpCaseStatus; admin_note?: string | null }
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "queue");
 
   const existing = await selectHelpCaseById(caseId);
   if (!existing) throw notFound("Help case not found.");
@@ -4786,7 +4698,7 @@ export async function notifyReturnProgress(
 }
 
 export async function listAdminReturnRequests(user: CurrentUser) {
-  requireBackoffice(user);
+  requireBackoffice(user, "queue");
   const requests = await selectReturnRequests();
   return user.role === "staff"
     ? requests.map(staffReturnRequestResponse)
@@ -4818,7 +4730,7 @@ export type QueueItem = {
 };
 
 export async function getAdminWorkQueue(user: CurrentUser) {
-  requireBackoffice(user);
+  requireBackoffice(user, "queue");
 
   const [orders, helpCases, returnRequests, assignments, admins] =
     await Promise.all([
@@ -4947,7 +4859,7 @@ export async function getAdminWorkQueue(user: CurrentUser) {
 
   return {
     items,
-    admins: admins.map((profile) => ({
+    admins: admins.filter(profile => canUseAdminPanel(profile.role, profile.staff_permissions, "queue")).map((profile) => ({
       id: profile.id,
       email: profile.email,
       full_name: profile.full_name,
@@ -4965,7 +4877,13 @@ export async function assignWorkItem(
     due_at?: string | null;
   }
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "queue");
+  if (input.owner_id) {
+    const owner = await selectProfileByIdService(input.owner_id);
+    if (!owner || !canUseAdminPanel(owner.role, owner.staff_permissions, "queue")) {
+      throw badRequest("Choose a staff member with Work Queue access.");
+    }
+  }
 
   return upsertWorkQueueItem({
     subject_type: input.subject_type,
@@ -4981,7 +4899,7 @@ export async function listStaffNotes(
   subjectType: QueueSubjectType,
   subjectId: string
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "queue");
   return selectStaffNotes(subjectType, subjectId);
 }
 
@@ -4990,7 +4908,7 @@ export async function addStaffNote(
   user: CurrentUser,
   input: { subject_type: QueueSubjectType; subject_id: string; body: string }
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "queue");
 
   return insertStaffNote({
     subject_type: input.subject_type,
@@ -5606,7 +5524,7 @@ export async function setAdminPresence(
     back_in_minutes?: number | null;
   }
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "support");
 
   const backAt = input.back_in_minutes
     ? new Date(Date.now() + input.back_in_minutes * 60_000).toISOString()
@@ -5634,7 +5552,7 @@ export async function setAdminPresence(
 }
 
 export async function listAdminSupportConversations(user: CurrentUser) {
-  requireBackoffice(user);
+  requireBackoffice(user, "support");
 
   try {
     return (await selectSupportConversations()).map(
@@ -5649,7 +5567,7 @@ export async function getAdminSupportConversation(
   user: CurrentUser,
   conversationId: string
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "support");
 
   try {
     const conversation = await selectSupportConversationById(conversationId);
@@ -5679,7 +5597,7 @@ export async function sendAdminSupportMessage(
   conversationId: string,
   value: unknown
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "support");
   const body = cleanSupportMessage(value);
 
   try {
@@ -5714,7 +5632,7 @@ export async function setAdminSupportConversationStatus(
   conversationId: string,
   status: SupportConversationStatus
 ) {
-  requireBackoffice(user);
+  requireBackoffice(user, "support");
 
   try {
     const existing = await selectSupportConversationById(conversationId);
@@ -5793,7 +5711,7 @@ export type AttentionSummary = {
  * the number of orders to pack and ship.
  */
 export async function getAttentionSummary(user: CurrentUser): Promise<AttentionSummary> {
-  requireBackoffice(user);
+  requireBackoffice(user, "dashboard");
 
   const orders = await selectAttentionOrdersService();
   const toShip = orders.filter((order) => order.status === "confirmed").length;
@@ -5902,7 +5820,7 @@ export async function getAdminStats(
   user: CurrentUser,
   period: SalesPeriod = "month"
 ): Promise<AdminStats> {
-  requireBackoffice(user);
+  requireBackoffice(user, "dashboard");
   const databaseToken = user.role === "staff" ? undefined : user.accessToken;
 
   const [
@@ -5920,7 +5838,8 @@ export async function getAdminStats(
     countCustomers(),
     selectOrderStats(databaseToken),
     selectOrderItemStats(databaseToken),
-    selectOrders(user, { limit: 5 }),
+    canUseAdminPanel(user.role, user.profile?.staff_permissions, "orders")
+      ? selectOrders(user, { limit: 5 }) : Promise.resolve([]),
   ]);
 
   const range = salesPeriodRange(period);
@@ -6032,7 +5951,7 @@ export async function getAdminStats(
 }
 
 export async function getMonthlySalesReport(user: CurrentUser, month: string) {
-  requireBackoffice(user);
+  requireBackoffice(user, "dashboard");
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw badRequest("Choose a valid report month.");
   const [year, monthNumber] = month.split("-").map(Number);
   const start = new Date(Date.UTC(year, monthNumber - 1, 1));

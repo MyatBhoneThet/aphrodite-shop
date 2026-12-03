@@ -1,8 +1,8 @@
+import { classifyLaptopCondition, normalizeLaptopCondition, PRODUCT_GRADES } from "./product-grades";
+import { isSheetUnitArrival, isSheetUnitAvailable, isSheetUnitUpcoming, normalizeLaptopHeaders, quarantineLaptopRows } from "./laptop-sheet-validation";
 import { createHash, createSign } from "crypto";
-import type { Product, ProductType } from "../data/products";
+import { isStorefrontProductAvailable, type Product, type ProductType } from "../data/products";
 import { badRequest, conflict } from "./errors";
-import { isLaptopSheet, type LaptopSheetName, productionSheetNames, productionSheetTitle, sheetProductColumns, type ProductionSheetName } from "./production-sheet-names";
-import { normalizeGallery, normalizeSheetPhotoModel, sheetGallery } from "./product-gallery";
 import { parsePromotionDate, type Promotion } from "./promotions";
 
 type SheetsValueRange = {
@@ -14,15 +14,12 @@ type SheetsBatchGetResponse = {
   valueRanges?: SheetsValueRange[];
 };
 
-export { isProductionSheetName, type ProductionSheetName } from "./production-sheet-names";
+export type ProductionSheetName = "Laptops" | "Accessories" | "PC Parts";
+type InventoryTab = ProductionSheetName | "Used Laptop";
+type SheetTab = { title: string; sheetId?: number; columnCount?: number };
+type StockRow = { row: number; quantity: number; tab?: "Used Laptop" };
 
-type SheetRowStock = { quantity: number; sheetQuantity?: number; statusAllowsSale?: boolean };
-type SheetRowQuantity = SheetRowStock & { row: number };
-export type LaptopSheetUnit = SheetRowQuantity & { key: string; code: string; serialNumber: string };
-
-function rawSheetQuantity(row: SheetRowStock) {
-  return row.sheetQuantity ?? row.quantity;
-}
+export type LaptopSheetUnit = StockRow & { key: string; code: string; serialNumber: string };
 
 /** Retry database-reserved unit changes after a prior sheet write failed. */
 export async function writePendingLaptopUnits(units: (LaptopSheetUnit & { pending_quantity?: number })[]) {
@@ -30,57 +27,54 @@ export async function writePendingLaptopUnits(units: (LaptopSheetUnit & { pendin
   if (!pending.length) return;
   const { spreadsheetId } = getGoogleSheetsConfig();
   const values = await fetchProductsSheet();
-  const current = new Map(values.products.flatMap(product =>
-    (product.sheetUnits ?? []).map(unit => [unit.key, { unit, sheet: product.sourceSheet }] as const)
-  ));
+  const current = new Map(values.products.flatMap(product => (product.sheetUnits ?? []).map(unit => [unit.key, { ...unit, sheet: product.sourceSheet }] as const)));
   await writeQuantityCells(spreadsheetId, pending.flatMap(unit => {
     const row = current.get(unit.key);
-    if (!row || rawSheetQuantity(row.unit) === unit.pending_quantity) return [];
-    const column = columnLetter(values.quantityColumns[row.sheet]);
-    return [{ range: sheetRange(row.sheet, `${column}${row.unit.row}`), values: [[unit.pending_quantity!]] }];
-  }), "Reserved laptop serials are safe in the database, but their sheet availability could not be updated. The next sync will retry.");
+    if (!row || row.quantity === unit.pending_quantity) return [];
+    return stockCellWrites(values, row.tab ?? row.sheet, row.row, unit.pending_quantity!);
+  }), "Reserved serials are safe in the database, but their sheet availability could not be updated. The next sync will retry.");
 }
 
 export type ProductSheetRow = Omit<Product, "id"> & {
-  /** The workbook's Model cell, independent of display names and stock keys. */
-  photoModel: string | null;
   /** Compact laptop rows represent one individually identified physical unit. */
   unitInventory?: boolean;
   sheetUnits?: LaptopSheetUnit[];
   /** Undefined = legacy sheet: preserve tiers. Null = explicitly not enabled. */
   sheetWholesale?: { unitPrice: number; minQuantity: number } | null;
-  /** The separate per-unit price for approved B2B accounts. */
-  sheetB2B?: { unitPrice: number; minQuantity: 1 } | null;
   rowNumber: number;
   sourceKey: string;
   sourceSheet: ProductionSheetName;
   sourceRows: number[];
   /** Per-source-row inventory, used to write order deductions back to the
    *  workbook's quantity cells. */
-  rowQuantities: SheetRowQuantity[];
+  rowQuantities: StockRow[];
 };
 
 export type ProductionSkippedRow = {
-  sheet: ProductionSheetName;
+  sheet: InventoryTab;
   rowNumber: number;
   reason: string;
 };
 
-export type ProductionSheetsValues = Record<ProductionSheetName, unknown[][]>;
+export type ProductionSheetsValues = Record<ProductionSheetName, unknown[][]> &
+  { tabs?: Partial<Record<ProductionSheetName, SheetTab>> };
 
 const tokenUrl = "https://oauth2.googleapis.com/token";
 // Read-write: checkout writes the reduced quantity back to the workbook.
 const sheetsScope = "https://www.googleapis.com/auth/spreadsheets";
 const DEFAULT_PRODUCTION_SPREADSHEET_ID =
   "1bQ3SVyRh5CD20JKCX-YWv0M30NdpTCafIfoDEI8NlN4";
-// The production workbook spans several thousand inventory rows across four
+// The production workbook spans several thousand inventory rows across three
 // tabs, so allow enough time for one authenticated batch response.
 const GOOGLE_API_TIMEOUT_MS = 30_000;
 const DEFAULT_PRODUCT_IMAGE = "/products/production-placeholder.svg";
 
-function sheetRange(sheet: ProductionSheetName, cells: string) {
-  return `'${productionSheetTitle(sheet)}'!${cells}`;
-}
+const productionSheets = ["Laptops", "Accessories", "PC Parts"] as const;
+const workbookTitles = {
+  Laptops: ["New & Clearance Laptops"],
+  Accessories: ["Accessories"],
+  "PC Parts": ["PC Components", "PC Parts"],
+} as const;
 
 function base64url(value: string) {
   return Buffer.from(value)
@@ -127,10 +121,12 @@ function normalizePrivateKey(value?: string) {
 function signJwt({
   clientEmail,
   privateKey,
+  scope,
 }: {
   clientEmail: string;
   privateKey: string;
-}, scope: string) {
+  scope: string;
+}) {
   const now = Math.floor(Date.now() / 1000);
   const header = base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   const payload = base64url(
@@ -155,7 +151,7 @@ function signJwt({
 
 async function getAccessToken(scope = sheetsScope) {
   const config = getGoogleSheetsConfig();
-  const assertion = signJwt(config, scope);
+  const assertion = signJwt({ ...config, scope });
   const body = new URLSearchParams({
     grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
     assertion,
@@ -182,6 +178,13 @@ async function getAccessToken(scope = sheetsScope) {
 
   const data = (await response.json()) as { access_token: string };
   return data.access_token;
+}
+
+import { normalizeGallery, sheetGallery, type ProductPhoto } from "./product-gallery";
+import { drivePhotoKey, loadLaptopDrivePhotos, parseDrivePhotoLink } from "./laptop-drive-photos";
+
+function getGoogleDriveReadToken() {
+  return getAccessToken("https://www.googleapis.com/auth/drive.readonly");
 }
 
 function cleanText(value: unknown) {
@@ -219,63 +222,29 @@ function parseQuantity(value: unknown) {
   return Math.max(0, parseNumber(value) ?? 0);
 }
 
-function parseUnitAvailability(value: unknown, row: number, sheet: LaptopSheetName) {
+function parseUnitAvailability(value: unknown, row: number, sheet: ProductionSheetName = "Laptops") {
   const text = cleanText(value);
   if (text !== "0" && text !== "1") {
-    throw badRequest(`${productionSheetTitle(sheet)} row ${row}: QTY must be 0 (out of stock) or 1 (in stock).`);
+    throw badRequest(`${sheet} row ${row}: QTY must be 0 (out of stock) or 1 (in stock).`);
   }
   return Number(text);
 }
 
-function stockStatusColumn(headers: string[], rawHeaders: unknown[]) {
-  return rawHeaders.some(cell => normalizeHeader(cell) === "qty") ? headers.indexOf("in_stock_status") : -1;
+function readStockStatusColumn(headers: string[], sheet: ProductionSheetName) {
+  // The other status column contains the warehouse or delivery location.
+  return requireColumn(headers, sheet, sheet === "Laptops" || headers.includes("in_stock_status") ? "in_stock_status" : "status");
 }
 
-function sheetRowStock(quantity: number, quantityCell: unknown, status: unknown | undefined): SheetRowStock {
-  if (status === undefined) return { quantity };
-  const statusAllowsSale = cleanText(status).toUpperCase() === "P";
-  return {
-    quantity: statusAllowsSale && cleanText(quantityCell) === "1" ? 1 : 0,
-    sheetQuantity: quantity,
-    statusAllowsSale,
-  };
+function isModelPool(sourceKey: string) {
+  return /^production:(laptops|accessories|pc-parts):pool:model:/.test(sourceKey);
 }
 
-function updatedWholesalePrice(value: unknown, retail: number, minQuantity: number): ProductSheetRow["sheetWholesale"] {
-  const price = parsePrice(value);
+function readLaptopWholesale(headers: string[], cells: unknown[], retail: number): ProductSheetRow["sheetWholesale"] {
+  const index = requireColumn(headers, "Laptops", "wholesale_si_price_update");
+  const price = parsePrice(cells[index]);
+  // B2B Price update is deliberately reserved; never use it as a fallback.
   if (!price || price > 2147483647 || retail <= 0 || price > retail) return null;
-  return { unitPrice: price, minQuantity };
-}
-
-function normalizeProductionHeaders(cells: unknown[], sheet: ProductionSheetName) {
-  const raw = cells.map(normalizeHeader);
-  const laptop = isLaptopSheet(sheet);
-  const classification = raw.includes("classification") ? "classification" : "classicification";
-  const compact = raw.includes("in_stock_status") && raw.includes("qty") && raw.includes("model");
-  const legacyCompactInventory = !laptop && raw.includes("stock_status") && raw.includes("qty") && raw.includes("retail_price");
-  // The Used Laptop tab leaves the code header blank between Buying Date and Grade.
-  const usedCodeIndex = sheet === "Used Laptops" && !raw.includes("code") && raw.includes("tag_2") && raw.includes("sn")
-    ? raw.findIndex((header, index) => !header && raw[index - 1] === "buying_date" && raw[index + 1] === "grade")
-    : -1;
-
-  return raw.map((header, index) => {
-    if (index === usedCodeIndex) return "code";
-    if (sheet === "Used Laptops" && header === "closing_stock_qty") return "qty";
-    if (header === "retail_price" && (laptop || compact || legacyCompactInventory) && !raw.includes("retail_price_mmk")) return "retail_price_mmk";
-    if (laptop && header === "specs_details") return "specs_detail";
-    if (compact && sheet === "Laptops" && header === "pur_no" && !raw.includes("code") && raw.includes("sn")) return "code";
-    if (compact && header === classification) {
-      if (sheet === "Laptops" && !raw.includes("grade")) return "grade";
-      if (!laptop && !raw.includes("category")) return "category";
-    }
-    if (compact && !laptop) {
-      if (header === "qty") return "closing_qty";
-      if (header === "specs_details" && !raw.includes("specs")) return "specs";
-      if (sheet === "PC Parts" && header === "model" && !raw.includes("description")) return "description";
-    }
-    if (legacyCompactInventory && header === "qty" && !raw.some(name => name.startsWith("closing"))) return "closing_qty";
-    return header;
-  });
+  return { unitPrice: price, minQuantity: 1 };
 }
 
 function findHeaderRow(
@@ -286,8 +255,18 @@ function findHeaderRow(
   const searchLimit = Math.min(values.length, 20);
 
   for (let index = 0; index < searchLimit; index += 1) {
-    const headers = normalizeProductionHeaders(values[index] ?? [], sheet);
-    if (isLaptopSheet(sheet) && headers.includes("code") && headers.includes("sn")) {
+    const row = values[index] ?? [];
+    const names = sheet === "Laptops" ? normalizeLaptopHeaders(row) : Array.from(row, normalizeHeader);
+    const headers = names.map((rawHeader) => {
+      const header = rawHeader === "s_n" ? "sn" : rawHeader === "mn" ? "model_no" : rawHeader;
+      if (header === "retail_price") return "retail_price_mmk";
+      if (sheet !== "Laptops" && (header === "classification" || header === "classicification")) return "category";
+      if (sheet === "PC Parts" && header === "model" && !names.includes("description")) return "description";
+      if (sheet === "Accessories" && ["specs_detail", "specs_details"].includes(header)) return "specs";
+      if (sheet === "PC Parts" && ["specs_detail", "specs_details"].includes(header)) return "specifications";
+      return header;
+    });
+    if (sheet === "Laptops" && headers.includes("code") && headers.includes("sn")) {
       if (requiredHeaders.every(header => header === "pur_no" || headers.includes(header))) {
         return { headers, index };
       }
@@ -298,7 +277,7 @@ function findHeaderRow(
   }
 
   throw badRequest(
-    `${productionSheetTitle(sheet)}: unable to find the expected production header row (${requiredHeaders.join(
+    `${sheet}: unable to find the expected production header row (${requiredHeaders.join(
       ", "
     )}).`
   );
@@ -311,7 +290,7 @@ function requireColumn(
 ) {
   const index = headers.indexOf(header);
   if (index === -1) {
-    throw badRequest(`${productionSheetTitle(sheet)}: required column "${header}" is missing.`);
+    throw badRequest(`${sheet}: required column "${header}" is missing.`);
   }
   return index;
 }
@@ -358,13 +337,13 @@ function requireInventoryColumn({
   );
 
   if (groupIndex === -1 || groupedIndex === -1) {
-    throw badRequest(`${productionSheetTitle(sheet)}: required column "${label}" is missing.`);
+    throw badRequest(`${sheet}: required column "${label}" is missing.`);
   }
 
   return groupedIndex;
 }
 
-function createSourceKey(sheet: ProductionSheetName, identity: string[], kind?: "pool" | "unit") {
+function createSourceKey(sheet: ProductionSheetName, identity: string[]) {
   const normalizedIdentity = identity
     .map((part) => cleanText(part).toLowerCase())
     .join("\u001f");
@@ -372,11 +351,9 @@ function createSourceKey(sheet: ProductionSheetName, identity: string[], kind?: 
     .update(normalizedIdentity)
     .digest("hex")
     .slice(0, 24);
-  // Both laptop tabs use the database's serial-pool allocation triggers.
-  if (sheet === "Used Laptops" && kind) return `production:laptops:${kind}:used:${digest}`;
   const sheetSlug = sheet.toLowerCase().replace(/\s+/g, "-");
 
-  return ["production", sheetSlug, kind, digest].filter(Boolean).join(":");
+  return `production:${sheetSlug}:${digest}`;
 }
 
 function findSpecPart(parts: string[], pattern: RegExp) {
@@ -385,11 +362,13 @@ function findSpecPart(parts: string[], pattern: RegExp) {
 
 function laptopSpecifications(detail: string, warranty: string) {
   const parts = detail
-    .split(/[•/]/)
+    .split(detail.includes("•") ? /[•]/ : /[/]/)
     .map((part) => cleanText(part))
     .filter(Boolean);
-  const cpu = findSpecPart(parts, /\b(intel|amd|apple|ryzen|core)\b/i);
-  const ram = findSpecPart(parts, /\b(ram|memory|ddr\d*)\b/i)
+  const cpu = findSpecPart(parts, /\b(cpu|processor)\s*:/i)
+    ?? findSpecPart(parts, /\b(intel\s+core|ryzen|apple\s+m\d|snapdragon|qualcomm|mediatek|celeron|pentium)\b/i)
+    ?? parts.find(part => /\b(intel|amd|apple|core)\b/i.test(part) && !/\b(graphics|gpu|geforce|radeon|iris|rtx|gtx)\b/i.test(part));
+  const ram = findSpecPart(parts, /\b(ram|memory|(?:lp)?ddr\d*[a-z]*)\b/i)
     ?? findSpecPart(parts, /^\d+\s*GB$/i);
   const storage = findSpecPart(parts, /\b(ssd|hdd|nvme|storage)\b/i);
   const display = findSpecPart(parts, /\b(display|screen|inch|fhd|qhd|uhd|oled)\b/i);
@@ -435,13 +414,6 @@ export function readSheetWholesale(headers: string[], cells: unknown[], retail: 
   return { unitPrice: price, minQuantity: minimum };
 }
 
-export function readSheetB2B(headers: string[], cells: unknown[]): ProductSheetRow["sheetB2B"] {
-  const index = headers.indexOf("b2b_price_update");
-  if (index < 0) return undefined;
-  const unitPrice = parsePrice(cells[index]);
-  return unitPrice && unitPrice <= 2147483647 ? { unitPrice, minQuantity: 1 } : null;
-}
-
 export function readSheetPromotion(headers: string[], cells: unknown[], retail: number): Promotion | null {
   const price = Number(cleanText(cells[headers.indexOf("promo_price_mmk")]).replace(/,/g, ""));
   if (!Number.isFinite(retail) || retail <= 0 || price <= 0 || !Number.isInteger(price) || price >= retail || price > 2147483647) return null;
@@ -455,43 +427,36 @@ function productRow({
   rowNumber,
   sourceKey,
   sourceSheet,
-  photoModel,
   name,
   type,
   category,
   brand,
   price,
-  rowStock,
+  stockQuantity,
   specs,
   fullSpecs,
   sheetWholesale,
-  sheetB2B,
 }: {
   rowNumber: number;
   sourceKey: string;
   sourceSheet: ProductionSheetName;
-  photoModel: unknown;
   name: string;
   type: ProductType;
   category: string;
   brand: string;
   price: number;
-  rowStock: SheetRowStock;
+  stockQuantity: number;
   specs: Product["specs"];
   fullSpecs: Product["fullSpecs"];
   sheetWholesale?: ProductSheetRow["sheetWholesale"];
-  sheetB2B?: ProductSheetRow["sheetB2B"];
 }): ProductSheetRow {
-  const stockQuantity = rowStock.quantity;
   return {
     rowNumber,
     sourceRows: [rowNumber],
-    rowQuantities: [{ row: rowNumber, ...rowStock }],
+    rowQuantities: [{ row: rowNumber, quantity: stockQuantity }],
     sourceKey,
     sourceSheet,
-    photoModel: normalizeSheetPhotoModel(photoModel),
     sheetWholesale,
-    sheetB2B,
     name,
     type,
     category,
@@ -505,7 +470,8 @@ function productRow({
   };
 }
 
-function parseLaptops(values: unknown[][], sheet: LaptopSheetName, skippedRows: ProductionSkippedRow[]) {
+function parseLaptops(values: unknown[][]) {
+  const sheet: ProductionSheetName = "Laptops";
   const { headers, index: headerIndex } = findHeaderRow(values, sheet, [
     "pur_no",
     "brand",
@@ -518,21 +484,12 @@ function parseLaptops(values: unknown[][], sheet: LaptopSheetName, skippedRows: 
   const specsIndex = requireColumn(headers, sheet, "specs_detail");
   const warrantyIndex = requireColumn(headers, sheet, "warranty");
   const quantityIndex = requireColumn(headers, sheet, "qty");
-  const stockStatusIndex = stockStatusColumn(headers, values[headerIndex]);
   const retailMmkIndex = requireColumn(headers, sheet, "retail_price_mmk");
   const unitInventory = headers.includes("code") && headers.includes("sn");
-  const ambiguousIdentities = new Set<string>();
-  if (unitInventory) {
-    const seen = new Set<string>();
-    for (const cells of values.slice(headerIndex + 1)) {
-      if (!cleanText(cells[modelIndex]) && !cleanText(cells[modelNumberIndex])) continue;
-      for (const field of ["code", "sn"]) {
-        const identity = field + ":" + cleanText(cells[headers.indexOf(field)]).toLowerCase();
-        if (seen.has(identity)) ambiguousIdentities.add(identity);
-        seen.add(identity);
-      }
-    }
-  }
+  const stockStatusColumn = unitInventory ? readStockStatusColumn(headers, sheet) : undefined;
+  const identities = new Set<string>();
+  const codes = new Set<string>();
+  const serials = new Set<string>();
   const rows: SheetSourceRow[] = [];
 
   values.slice(headerIndex + 1).forEach((cells, offset) => {
@@ -549,58 +506,112 @@ function parseLaptops(values: unknown[][], sheet: LaptopSheetName, skippedRows: 
     const modelNumber = cleanText(cells[modelNumberIndex]);
     const detail = cleanText(cells[specsIndex]);
     const warranty = cleanText(cells[warrantyIndex]);
-    const sheetQuantity = unitInventory
-      ? parseUnitAvailability(cells[quantityIndex], rowNumber, sheet)
-      : parseQuantity(cells[quantityIndex]);
-    const rowStock = sheetRowStock(sheetQuantity, cells[quantityIndex], stockStatusIndex >= 0 ? cells[stockStatusIndex] ?? "" : undefined);
+    const quantity = unitInventory ? parseUnitAvailability(cells[quantityIndex], rowNumber) : parseQuantity(cells[quantityIndex]);
+    const stockStatus = stockStatusColumn === undefined ? "" : cleanText(cells[stockStatusColumn]).toUpperCase();
+    const stockQuantity = unitInventory ? Number(isSheetUnitAvailable(stockStatus, quantity)) : quantity;
     const code = cleanText(cells[headers.indexOf("code")]);
     const serial = cleanText(cells[headers.indexOf("sn")]);
-    if (unitInventory && (!code || !serial || ambiguousIdentities.has("code:" + code.toLowerCase()) || ambiguousIdentities.has("sn:" + serial.toLowerCase()))) {
-      skippedRows.push({ sheet, rowNumber, reason: "Missing or duplicate laptop Code/SN." });
-      return;
+    const arrival = isSheetUnitArrival(stockStatus, quantity);
+    if (unitInventory && (!code || (!serial && !arrival))) {
+      throw badRequest(`Laptops row ${rowNumber}: Code and SN are required for each laptop.`);
     }
-    const unitKey = createSourceKey(sheet, [code, serial], "unit");
-    const grade = cleanText(cells[headers.indexOf("grade")]);
-    const condition = sheet === "Used Laptops"
-      ? [cleanText(cells[headers.indexOf("condition")]) || "Used", grade].filter(Boolean).join(" · ")
-      : grade;
-    const sourceKey = unitInventory
-      ? createSourceKey(sheet, [brand, modelNumber || name, condition, warranty, specFingerprint(detail)], "pool")
+    const unitKey = createSourceKey(sheet, [code, serial]).replace("production:laptops:", "production:laptops:unit:");
+    const condition = cleanText(cells[headers.indexOf("grade")]) ||
+      cleanText(cells[headers.indexOf("condition")]) ||
+      cleanText(cells[headers.indexOf("classification")]);
+    const legacyKey = unitInventory
+      ? createSourceKey(sheet, [brand, modelNumber || name, condition, warranty, specFingerprint(detail)]).replace("production:laptops:", "production:laptops:pool:")
       : createSourceKey(sheet, [brand, modelNumber || name]);
+    const sourceKey = unitInventory && (modelNumber || (arrival && !serial))
+      ? createSourceKey(sheet, [brand, name.normalize("NFKC").replace(/[\p{P}\s]+/gu, ""), modelNumber || "arrival-" + code]).replace("production:laptops:", "production:laptops:pool:model:")
+      : legacyKey;
+    if (unitInventory && (identities.has(unitKey) || codes.has(code.toLowerCase()) || (serial && serials.has(serial.toLowerCase())))) {
+      throw badRequest(`Laptops row ${rowNumber}: duplicate Code and SN identity. Each Code and each SN must be unique.`);
+    }
+    identities.add(unitKey);
+    codes.add(code.toLowerCase());
+    if (serial) serials.add(serial.toLowerCase());
     const { specs, fullSpecs } = laptopSpecifications(detail, warranty);
+    if (modelNumber) Object.assign(fullSpecs, { modelNumber });
     if (condition) Object.assign(fullSpecs, { condition });
+    if (isSheetUnitUpcoming(stockStatus, quantity)) Object.assign(fullSpecs, { comingSoon: true });
     const deliveryStatus = cleanText(cells[headers.indexOf("status")]);
-    if (deliveryStatus) Object.assign(fullSpecs, { deliveryStockLocations: [{ status: deliveryStatus, quantity: rowStock.quantity }] });
+    if (deliveryStatus) Object.assign(fullSpecs, { deliveryStockLocations: [{ status: deliveryStatus, quantity: stockQuantity }] });
     Object.assign(fullSpecs, { promotion: readSheetPromotion(headers, cells, price), gallery: sheetGallery(headers, cells), photoSource: cleanText(cells[headers.indexOf("photo_source_url")]) });
 
     rows.push({
       spec: detail,
+      arrival,
       product: productRow({
         rowNumber,
         sourceKey,
         sourceSheet: sheet,
-        photoModel: cells[modelIndex],
         name,
-        sheetWholesale: unitInventory && sheet === "Laptops"
-          ? updatedWholesalePrice(cells[requireColumn(headers, sheet, "wholesale_si_price_update")], price, 1)
-          : readSheetWholesale(headers, cells, price),
-        sheetB2B: readSheetB2B(headers, cells),
+        sheetWholesale: unitInventory ? readLaptopWholesale(headers, cells, price) : readSheetWholesale(headers, cells, price),
         type: "laptop",
         category: "Laptop",
         brand,
         price,
-        rowStock,
+        stockQuantity,
         specs,
         fullSpecs,
       }),
     });
     if (unitInventory) Object.assign(rows[rows.length - 1].product, {
       unitInventory: true,
-      sheetUnits: [{ key: unitKey, code, serialNumber: serial, row: rowNumber, ...rowStock }],
+      sheetUnits: serial ? [{ key: unitKey, code, serialNumber: serial, row: rowNumber, quantity: stockQuantity }] : [],
+      rowQuantities: [{ row: rowNumber, quantity: stockQuantity }],
     });
   });
 
-  return { rows, quantityColumnIndex: quantityIndex };
+  return { rows, quantityColumnIndex: quantityIndex, stockStatusColumn };
+}
+
+/**
+ * Keep the existing model key for its primary grade. Split only models whose
+ * rows describe distinct conditions or an independently priced clearance arrival.
+ */
+function splitLaptopConditionPools(rows: SheetSourceRow[]) {
+  const models = new Map<string, SheetSourceRow[]>();
+  for (const row of rows) {
+    const key = row.product.sourceKey;
+    const model = models.get(key) ?? [];
+    model.push(row);
+    models.set(key, model);
+  }
+
+  const gradeOrder = Object.keys(PRODUCT_GRADES);
+  const offerRank = ([grade, upcoming]: readonly [string, boolean]) => {
+    const rank = gradeOrder.indexOf(grade);
+    return (rank < 0 ? gradeOrder.length : rank) * 2 + Number(upcoming);
+  };
+
+  for (const [baseKey, model] of models) {
+    if (model.length < 2) continue;
+    const offers = model.map((row) => {
+      const { condition } = row.product.fullSpecs;
+      const grade = classifyLaptopCondition(condition);
+      const clearance = grade === "new-clearance" || grade === "clearance-b";
+      return {
+        row,
+        identity: [grade ?? normalizeLaptopCondition(condition ?? ""), clearance && row.arrival === true] as const,
+      };
+    });
+    const identities = offers.map(({ identity }) => identity).filter(([grade]) => grade);
+    if (identities.length === 0) continue;
+
+    const primary = identities.reduce((selected, identity) =>
+      offerRank(identity) < offerRank(selected) || (offerRank(identity) === offerRank(selected) && identity[0] < selected[0])
+        ? identity : selected,
+    );
+    for (const { row, identity } of offers) {
+      // Blank grades on historical rows retain their original association.
+      if (!identity[0] && row.product.stock !== "In Stock" && !row.arrival) continue;
+      if (identity[0] === primary[0] && identity[1] === primary[1]) continue;
+      const gradeKey = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 12);
+      row.product.sourceKey = `${baseKey}:condition-${gradeKey}`;
+    }
+  }
 }
 
 function parseInventorySheet(
@@ -619,29 +630,28 @@ function parseInventorySheet(
   const categoryIndex = requireColumn(headers, sheet, "category");
   const retailMmkIndex = requireColumn(headers, sheet, "retail_price_mmk");
   const brandIndex = requireColumn(headers, sheet, "brand");
-  // PC Components can normalize Model to Description for its display name.
-  const photoModelIndex = values[headerIndex].findIndex(cell => normalizeHeader(cell) === "model");
   const nameIndex = requireColumn(
     headers,
     sheet,
     sheet === "Accessories" ? "model" : "description"
   );
   const modelNumberIndex =
-    sheet === "Accessories"
-      ? requireColumn(headers, sheet, "model_no")
-      : undefined;
+    headers.includes("model_no") ? headers.indexOf("model_no") : undefined;
   const specsIndex =
-    sheet === "Accessories" ? requireColumn(headers, sheet, "specs") : headers.indexOf("specs");
+    sheet === "Accessories" ? requireColumn(headers, sheet, "specs") : headers.includes("specifications") ? headers.indexOf("specifications") : undefined;
   const warrantyIndex =
-    sheet === "Accessories" ? requireColumn(headers, sheet, "warranty") : headers.indexOf("warranty");
-  const wholesaleIndex = headers.indexOf("wholesale_si_price_update");
-  const stockStatusIndex = stockStatusColumn(headers, values[headerIndex]);
-  const closingQuantityIndex = requireInventoryColumn({
+    sheet === "Accessories" ? requireColumn(headers, sheet, "warranty") : undefined;
+  const unitInventory = headers.includes("sn") && headers.includes("qty");
+  const stockStatusColumn = unitInventory ? readStockStatusColumn(headers, sheet) : undefined;
+  const warehouseColumn = headers.includes("in_stock_status") && headers.includes("status")
+    ? headers.indexOf("status") : headers.indexOf("stock_status");
+  const codes = new Set<string>();
+  const closingQuantityIndex = unitInventory ? requireColumn(headers, sheet, "qty") : requireInventoryColumn({
     values,
     headerIndex,
     headers,
     sheet,
-    directAliases: ["closingqty", "closing_qty", "closing_stock_qty"],
+    directAliases: ["closingqty", "closing_qty", "qty"],
     groupPrefixes: ["closing_inv", "closing_inventory"],
     subheaderAliases: ["qty", "quantity"],
     label: "Closing Qty",
@@ -661,52 +671,72 @@ function parseInventorySheet(
 
     const brand = cleanText(cells[brandIndex]) || "Unknown";
     const category = cleanText(cells[categoryIndex]) || sheet;
-    const modelNumber =
+    const modelLabel =
       modelNumberIndex === undefined ? "" : cleanText(cells[modelNumberIndex]);
-    const detail = cleanText(cells[specsIndex]) || name;
-    const warranty = cleanText(cells[warrantyIndex]);
-    const rowStock = sheetRowStock(
-      parseQuantity(cells[closingQuantityIndex]),
-      cells[closingQuantityIndex],
-      stockStatusIndex >= 0 ? cells[stockStatusIndex] ?? "" : undefined
-    );
-    const legacyWholesale = readSheetWholesale(headers, cells, price);
+    const modelNumber = /^(?:n\/?a|unknown|none|[-–—]+)$/i.test(modelLabel) ? "" : modelLabel;
+    const detail =
+      specsIndex === undefined
+        ? name
+        : cleanText(cells[specsIndex]) || name;
+    const warranty =
+      warrantyIndex === undefined ? "" : cleanText(cells[warrantyIndex]);
+    const quantity = unitInventory ? parseUnitAvailability(cells[closingQuantityIndex], rowNumber, sheet) : parseQuantity(cells[closingQuantityIndex]);
+    const stockStatus = stockStatusColumn === undefined ? "" : cleanText(cells[stockStatusColumn]);
+    const stockQuantity = unitInventory ? Number(isSheetUnitAvailable(stockStatus, quantity)) : quantity;
+    const code = cleanText(cells[headers.indexOf("code") >= 0 ? headers.indexOf("code") : headers.indexOf("pur_no")]);
+    const serialNumber = cleanText(cells[headers.indexOf("sn")]);
+    if (unitInventory && (!code || codes.has(code.toLowerCase()))) throw badRequest(`${sheet} row ${rowNumber}: each item needs a unique Code/Pur no.`);
+    codes.add(code.toLowerCase());
+    const condition = /used/i.test(cleanText(cells[headers.indexOf("remark")])) ? "Used" : "";
+    const prefix = `production:${sheet.toLowerCase().replace(/\s+/g, "-")}:`;
+    const unitKey = createSourceKey(sheet, [code]).replace(prefix, `${prefix}unit:`);
     const { specs, fullSpecs } = detailSpecifications(detail, warranty);
+    if (modelNumber) Object.assign(fullSpecs, { modelNumber });
+    if (unitInventory) Object.assign(fullSpecs, {
+      condition,
+      ...(isSheetUnitUpcoming(stockStatus, quantity) ? { comingSoon: true } : {}),
+      deliveryStockLocations: [{ status: cleanText(cells[warehouseColumn]), quantity: stockQuantity }],
+    });
     Object.assign(fullSpecs, { promotion: readSheetPromotion(headers, cells, price), gallery: sheetGallery(headers, cells), photoSource: cleanText(cells[headers.indexOf("photo_source_url")]) });
 
+    const poolIdentity = modelNumber
+      ? [brand, category, modelNumber, name, warranty, condition]
+      : [brand, category, name, name, warranty, condition, specFingerprint(detail)];
+    const sourceKey = unitInventory
+      ? createSourceKey(sheet, poolIdentity).replace(prefix, modelNumber ? `${prefix}pool:model:` : `${prefix}pool:`)
+      : createSourceKey(sheet, [brand, category, modelNumber || name]);
+
     rows.push({
-      // Keep PC component identities based on brand, category and model name.
-      spec: sheet === "Accessories" ? cleanText(cells[specsIndex]) : "",
+      spec: specsIndex === undefined ? "" : cleanText(cells[specsIndex]),
       product: productRow({
         rowNumber,
-        sourceKey: createSourceKey(sheet, [
-          brand,
-          category,
-          modelNumber || name,
-        ]),
+        sourceKey,
         sourceSheet: sheet,
-        photoModel: cells[photoModelIndex],
         name,
-        sheetWholesale: wholesaleIndex === -1 || legacyWholesale !== undefined
-          ? legacyWholesale
-          : updatedWholesalePrice(cells[wholesaleIndex], price, 3),
-        sheetB2B: readSheetB2B(headers, cells),
+        sheetWholesale: unitInventory ? (() => {
+          const wholesale = parsePrice(cells[headers.indexOf("wholesale_price")]);
+          const rounded = wholesale == null ? 0 : Math.round(wholesale);
+          return rounded > 0 && rounded <= price && rounded <= 2147483647 ? { unitPrice: rounded, minQuantity: 1 } : null;
+        })() : readSheetWholesale(headers, cells, price),
         type: "accessory",
         category,
         brand,
         price,
-        rowStock,
+        stockQuantity,
         specs,
         fullSpecs,
       }),
     });
+    if (unitInventory) Object.assign(rows[rows.length - 1].product, {
+      unitInventory: true, sheetUnits: [{ key: unitKey, code, serialNumber, row: rowNumber, quantity: stockQuantity }],
+    });
   });
 
-  return { rows, quantityColumnIndex: closingQuantityIndex };
+  return { rows, quantityColumnIndex: closingQuantityIndex, stockStatusColumn };
 }
 
 /** One workbook row, with the raw specs text used to tell versions apart. */
-type SheetSourceRow = { product: ProductSheetRow; spec: string };
+type SheetSourceRow = { product: ProductSheetRow; spec: string; arrival?: boolean };
 
 export type SpecVariantGroup = {
   sheet: ProductionSheetName;
@@ -752,6 +782,7 @@ export function specVariantBaseKey(sourceKey: string) {
 function splitSpecVariants(sourceRows: SheetSourceRow[]) {
   const byModel = new Map<string, SheetSourceRow[]>();
   for (const row of sourceRows) {
+    if (isModelPool(row.product.sourceKey)) continue;
     const list = byModel.get(row.product.sourceKey) ?? [];
     list.push(row);
     byModel.set(row.product.sourceKey, list);
@@ -823,7 +854,6 @@ function truncateLabel(label: string) {
 
 function mergeProductRows(rows: ProductSheetRow[]) {
   const products = new Map<string, ProductSheetRow>();
-  const conflictingModels = new Set<string>();
 
   for (const row of rows) {
     const current = products.get(row.sourceKey);
@@ -833,66 +863,78 @@ function mergeProductRows(rows: ProductSheetRow[]) {
       continue;
     }
 
-    if (current.photoModel && row.photoModel && current.photoModel !== row.photoModel) conflictingModels.add(row.sourceKey);
-    current.photoModel ??= row.photoModel;
     const deliveryStockLocations = [...(current.fullSpecs.deliveryStockLocations ?? []), ...(row.fullSpecs.deliveryStockLocations ?? [])];
+    const unitPool = row.unitInventory;
+    const hadStock = (current.stockQuantity ?? 0) > 0;
+    const hasStock = (row.stockQuantity ?? 0) > 0;
+    const comingSoon = current.fullSpecs.comingSoon || row.fullSpecs.comingSoon;
+    const currentPriority = hadStock ? 2 : current.fullSpecs.comingSoon ? 1 : 0;
+    const rowPriority = hasStock ? 2 : row.fullSpecs.comingSoon ? 1 : 0;
+    const preferAvailableRow = unitPool && currentPriority !== rowPriority;
+    const useRowDetails = preferAvailableRow
+      ? rowPriority > currentPriority
+      : (row.specs.detail?.length ?? 0) > (current.specs.detail?.length ?? 0);
     current.sourceRows.push(...row.sourceRows);
     current.rowQuantities.push(...row.rowQuantities);
     if (row.sheetUnits) current.sheetUnits = [...(current.sheetUnits ?? []), ...row.sheetUnits];
     current.stockQuantity =
       (current.stockQuantity ?? 0) + (row.stockQuantity ?? 0);
     current.stock = current.stockQuantity > 0 ? "In Stock" : "Out of Stock";
-    const promotion = current.price === row.price && JSON.stringify(current.fullSpecs.promotion) === JSON.stringify(row.fullSpecs.promotion)
+    const promotion = preferAvailableRow
+      ? (useRowDetails ? row.fullSpecs.promotion : current.fullSpecs.promotion)
+      : current.price === row.price && JSON.stringify(current.fullSpecs.promotion) === JSON.stringify(row.fullSpecs.promotion)
       ? current.fullSpecs.promotion : null;
-    current.price = Math.max(current.price, row.price);
+    current.price = preferAvailableRow
+      ? (useRowDetails ? row.price : current.price)
+      : Math.max(current.price, row.price);
     // Conflicting duplicate-row terms are not silently combined into a deal.
-    if (JSON.stringify(current.sheetWholesale) !== JSON.stringify(row.sheetWholesale)) current.sheetWholesale = null;
-    if (JSON.stringify(current.sheetB2B) !== JSON.stringify(row.sheetB2B)) current.sheetB2B = null;
+    if (preferAvailableRow) {
+      if (useRowDetails) current.sheetWholesale = row.sheetWholesale;
+    } else if (JSON.stringify(current.sheetWholesale) !== JSON.stringify(row.sheetWholesale)) current.sheetWholesale = null;
 
-    if ((row.specs.detail?.length ?? 0) > (current.specs.detail?.length ?? 0)) {
+    if (useRowDetails) {
       current.specs = row.specs;
       current.fullSpecs = row.fullSpecs;
     }
-    current.fullSpecs = { ...current.fullSpecs, promotion, ...(deliveryStockLocations.length ? { deliveryStockLocations } : {}) };
+    current.fullSpecs = { ...current.fullSpecs, promotion, ...(comingSoon ? { comingSoon } : {}), ...(deliveryStockLocations.length ? { deliveryStockLocations } : {}) };
   }
 
-  const sorted = [...products.values()].sort((left, right) => left.sourceKey.localeCompare(right.sourceKey));
-  for (const key of conflictingModels) products.get(key)!.photoModel = null;
-  return { products: sorted, conflictingModels };
+  return [...products.values()].sort((left, right) =>
+    left.sourceKey.localeCompare(right.sourceKey)
+  );
 }
 
-export function parseProductionSheets(values: ProductionSheetsValues) {
-  const skippedRows: ProductionSkippedRow[] = [];
-  const laptops = parseLaptops(values.Laptops, "Laptops", skippedRows);
-  const usedLaptops = parseLaptops(values["Used Laptops"], "Used Laptops", skippedRows);
+export function parseProductionSheets(values: ProductionSheetsValues, options: { quarantineInvalidLaptopRows?: boolean } = {}) {
+  const inventory = options.quarantineInvalidLaptopRows
+    ? quarantineLaptopRows(values.Laptops) : { values: values.Laptops, skippedRows: [] };
+  const skippedRows: ProductionSkippedRow[] = inventory.skippedRows.map(row => ({ sheet: "Laptops", ...row }));
+  const laptops = parseLaptops(inventory.values);
+  splitLaptopConditionPools(laptops.rows);
   const accessories = parseInventorySheet(
     values.Accessories,
     "Accessories"
   );
   const pcParts = parseInventorySheet(values["PC Parts"], "PC Parts");
-  const sourceRows = [...laptops.rows, ...usedLaptops.rows, ...accessories.rows, ...pcParts.rows];
+  const sourceRows = [...laptops.rows, ...accessories.rows, ...pcParts.rows];
   const specVariants = splitSpecVariants(sourceRows);
   const sourceProducts = sourceRows.map((row) => row.product);
-  const quantityColumns: Record<ProductionSheetName, number> = {
+  const quantityColumns = {
     Laptops: laptops.quantityColumnIndex,
-    "Used Laptops": usedLaptops.quantityColumnIndex,
     Accessories: accessories.quantityColumnIndex,
     "PC Parts": pcParts.quantityColumnIndex,
   };
-  const { products, conflictingModels } = mergeProductRows(sourceProducts);
+  const stockStatusColumns = {
+    Laptops: laptops.stockStatusColumn,
+    Accessories: accessories.stockStatusColumn,
+    "PC Parts": pcParts.stockStatusColumn,
+  };
+  const products = mergeProductRows(sourceProducts);
   const unknownBrandCount = products.filter(
     (product) => product.brand === "Unknown"
   ).length;
   const distinctPrices = new Set(products.map((product) => product.price));
   const pendingPrices = products.filter((product) => product.price <= 0).length;
   const warnings = [
-    ...products.filter(product => conflictingModels.has(product.sourceKey)).map(product =>
-      `${productionSheetTitle(product.sourceSheet)} rows ${product.sourceRows.join(", ")} use different Model cells for one listing. Check their Model values to enable its Photo gallery.`
-    ),
-    ...productionSheetNames.flatMap(sheet => {
-      const rows = skippedRows.filter(row => row.sheet === sheet).map(row => row.rowNumber);
-      return rows.length ? [`${productionSheetTitle(sheet)}: check missing or repeated Code/SN on rows ${rows.join(", ")}. These rows were excluded.`] : [];
-    }),
     ...(pendingPrices ? [`${pendingPrices} products have no positive Retail Price MMK. They will show Price pending and cannot be purchased until priced.`] : []),
     "Products without image data use the production placeholder; later manual image edits are preserved by sync.",
     ...(unknownBrandCount
@@ -900,7 +942,7 @@ export function parseProductionSheets(values: ProductionSheetsValues) {
       : []),
     ...specVariants.map(
       (group) =>
-        `${group.name} (${productionSheetTitle(group.sheet)}) has ${group.versions.length} versions with different specs, shown on one page with version buttons and separate stock: ${group.versions
+        `${group.name} (${group.sheet}) has ${group.versions.length} versions with different specs, shown on one page with version buttons and separate stock: ${group.versions
           .map((version) => `${version.label} = ${version.quantity} in stock (rows ${version.rows.join(", ")})`)
           .join("; ")}. If they are the same laptop, make the specs text match in the sheet.`
     ),
@@ -917,11 +959,13 @@ export function parseProductionSheets(values: ProductionSheetsValues) {
     warnings,
     specVariants,
     quantityColumns,
+    stockStatusColumns,
+    tabs: values.tabs,
     summary: {
       sourceRows: sourceProducts.length,
       products: products.length,
       skippedRows: skippedRows.length,
-      bySheet: productionSheetNames.map((sheet) => ({
+      bySheet: productionSheets.map((sheet) => ({
         sheet,
         products: products.filter((product) => product.sourceSheet === sheet)
           .length,
@@ -932,29 +976,44 @@ export function parseProductionSheets(values: ProductionSheetsValues) {
   };
 }
 
-function sheetTitleFromRange(range: string | undefined) {
+function sheetNameFromRange(range: string | undefined) {
   return cleanText(range?.split("!")[0]).replace(/^'|'$/g, "");
 }
 
-/** Reads the four product tabs exactly as they are in the workbook. */
-async function fetchProductionValues() {
+/** Match workbook tab titles to stable storefront categories. */
+async function fetchProductionValues(onlySheet?: ProductionSheetName, token?: string) {
   const { spreadsheetId } = getGoogleSheetsConfig();
-  const accessToken = await getAccessToken();
+  const accessToken = token ?? await getAccessToken();
+  const requestOptions = {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    cache: "no-store" as const,
+  };
+  const meta = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title,gridProperties(columnCount))`,
+    { ...requestOptions, signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS) }
+  );
+  if (!meta.ok) throw badRequest("Unable to identify the inventory tabs in the Google Sheet.");
+  const { sheets } = await meta.json() as { sheets?: { properties: SheetTab & { gridProperties?: { columnCount?: number } } }[] };
+  const byTitle = new Map(sheets?.map(({ properties }) => [properties.title, properties]));
+  const requested = onlySheet ? [onlySheet] : productionSheets;
+  const tabs: NonNullable<ProductionSheetsValues["tabs"]> = {};
   const url = new URL(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchGet`
   );
 
-  for (const sheet of productionSheetNames) {
-    url.searchParams.append("ranges", sheetRange(sheet, "A:BZ"));
+  for (const tab of requested) {
+    const properties = workbookTitles[tab].map(title => byTitle.get(title)).find(Boolean);
+    if (!properties) throw badRequest(`The workbook is missing the "${workbookTitles[tab][0]}" tab.`);
+    const { title, sheetId } = properties;
+    tabs[tab] = { title, sheetId };
+    const lastColumn = Math.min(78, properties.gridProperties?.columnCount ?? 78) - 1;
+    url.searchParams.append("ranges", `'${title}'!A:${columnLetter(lastColumn)}`);
   }
   url.searchParams.set("majorDimension", "ROWS");
   url.searchParams.set("valueRenderOption", "UNFORMATTED_VALUE");
 
   const response = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-    },
-    cache: "no-store",
+    ...requestOptions,
     signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS),
   });
 
@@ -968,51 +1027,165 @@ async function fetchProductionValues() {
   }
 
   const data = (await response.json()) as SheetsBatchGetResponse;
-  const valuesByTitle = new Map(
+  const valuesBySheet = new Map(
     (data.valueRanges ?? []).map((valueRange) => [
-      sheetTitleFromRange(valueRange.range),
+      sheetNameFromRange(valueRange.range),
       valueRange.values ?? [],
     ])
   );
-  const values = {} as ProductionSheetsValues;
+  const values: ProductionSheetsValues = {
+    Laptops: [["Pur no","Brand","Model No","Model","Specs Detail","Warranty","Qty","Retail Price MMK"]],
+    Accessories: [["Pur no","Category","Brand","Model No","Model","Specs","Warranty","ClosingQty","Retail Price MMK"]],
+    "PC Parts": [["Pur no","Category","Brand","Description","ClosingQty","Retail Price MMK"]],
+    tabs,
+  };
 
-  for (const sheet of productionSheetNames) {
-    const title = productionSheetTitle(sheet);
-    const sheetValues = valuesByTitle.get(title);
+  for (const tab of requested) {
+    const title = tabs[tab]!.title;
+    const sheetValues = valuesBySheet.get(title);
     if (!sheetValues) {
-      throw badRequest(`The production workbook is missing the "${title}" tab.`);
+      throw badRequest(`The production workbook did not return the "${title}" tab.`);
     }
-    values[sheet] = sheetValues;
+    values[tab] = sheetValues;
   }
 
   return values;
 }
 
-export async function fetchProductsSheet() {
-  return parseProductionSheets(await fetchProductionValues());
+const imageSheetTitles = {
+  Laptops: "Laptops",
+  Accessories: "Accessories",
+  "PC Parts": "PC Components",
+} as const satisfies Record<ProductionSheetName, string>;
+
+const IMAGE_SHEET_PHOTO_COLUMNS = [
+  ["front", "Front view"],
+  ["back", "Rear view"],
+  ["left_side", "Left side"],
+  ["right_side", "Right side"],
+  ["open_top", "Open / top view"],
+  ["detail", "Detail view"],
+] as const;
+
+function modelNumberKey(value: unknown) {
+  return cleanText(value).toUpperCase();
 }
 
-/** Catalog-only read. A missing Photo range must never fail an inventory read. */
-export async function fetchPhotoSheet() {
-  const { spreadsheetId } = getGoogleSheetsConfig();
-  const accessToken = await getAccessToken();
-  const range = encodeURIComponent("'Photo'");
-  const observedAt = new Date().toISOString();
-  const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    cache: "no-store",
-    signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS),
+type ImageSheetEntry = ProductPhoto & { drive: ReturnType<typeof parseDrivePhotoLink> };
+
+function parseImageSheet(values: unknown[][], title: string) {
+  const headings = (values[0] ?? []).map(normalizeHeader);
+  const modelColumn = headings.findIndex(header => header === "model_no" || header === "model_number");
+  const photoColumns = headings.flatMap((header, index) => {
+    const angle = IMAGE_SHEET_PHOTO_COLUMNS.find(([key]) => key === header);
+    const numbered = header.match(/^photo_link_(\d+)$/);
+    return angle || numbered ? [{ index, label: angle?.[1] ?? `Photo ${numbered![1]}` }] : [];
   });
-  if (!response.ok) throw new Error(`Google Sheets returned HTTP ${response.status}.`);
-  const data = (await response.json()) as { values?: unknown };
-  const values = Array.isArray(data.values)
-    ? data.values.slice(1).map(row => Array.isArray(row) ? row.slice(1) : row)
-    : data.values;
-  return { observedAt, values };
+  if (modelColumn < 0 || !photoColumns.length) {
+    throw badRequest(`Image Sheet ${title}: expected a Model No column and at least one photo column.`);
+  }
+
+  const galleries = new Map<string, ImageSheetEntry[] | null>();
+  for (const row of values.slice(1)) {
+    const model = modelNumberKey(row[modelColumn]);
+    if (!model) continue;
+    if (galleries.has(model)) {
+      galleries.set(model, null);
+      continue;
+    }
+    const entries = photoColumns.flatMap(({ index, label }) => {
+      const url = typeof row[index] === "string" ? row[index].trim() : "";
+      return url ? [{ url, label, drive: parseDrivePhotoLink(url) }] : [];
+    });
+    galleries.set(model, entries);
+  }
+  return galleries;
 }
 
-export function getGoogleDriveReadToken() {
-  return getAccessToken("https://www.googleapis.com/auth/drive.readonly");
+async function fetchImageSheet(spreadsheetId: string, title: string, accessToken: string) {
+  const range = encodeURIComponent(`'${title}'!A:Z`);
+  const response = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${range}?valueRenderOption=UNFORMATTED_VALUE`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+  if (!response.ok) throw badRequest(`Image Sheet: unable to read the ${title} tab (HTTP ${response.status}).`);
+  const data: SheetsValueRange = await response.json();
+  return parseImageSheet(data.values ?? [], title);
+}
+
+export async function fetchProductsSheet(onlySheet?: ProductionSheetName, { includeImages = false, dryRun = false } = {}) {
+  const imageId = includeImages ? process.env.GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID?.trim() : undefined;
+  if (!imageId) return parseProductionSheets(await fetchProductionValues(onlySheet), { quarantineInvalidLaptopRows: true });
+
+  const token = await getAccessToken();
+  const requestedSheets = onlySheet ? [onlySheet] : productionSheets;
+  const [values, imageSheets] = await Promise.all([
+    fetchProductionValues(onlySheet, token),
+    Promise.all(requestedSheets.map(async sheet => {
+      const title = imageSheetTitles[sheet];
+      return { sheet, title, images: await fetchImageSheet(imageId, title, token).catch(() => null) };
+    })),
+  ]);
+  const snapshot = parseProductionSheets(values, { quarantineInvalidLaptopRows: true });
+  const photoSheets = imageSheets.flatMap(({ sheet, title, images }) => {
+    if (!images) {
+      snapshot.warnings.push(`Image Sheet ${title} could not be read. Existing linked photos were kept. Check the tab headers and service account access.`);
+      return [];
+    }
+
+    const products = snapshot.products.filter(product => product.sourceSheet === sheet);
+    const inventoryModels = new Set(products.map(product => modelNumberKey(product.fullSpecs.modelNumber)).filter(Boolean));
+    const visibleProducts = products.filter(product => isStorefrontProductAvailable(product));
+    const visibleModels = new Set(visibleProducts.map(product => modelNumberKey(product.fullSpecs.modelNumber)).filter(Boolean));
+    const duplicates = [...images.values()].filter(gallery => gallery === null).length;
+    if (duplicates) snapshot.warnings.push(`Image Sheet ${title} has duplicate rows for ${duplicates} model(s). Existing linked photos were kept for those models.`);
+    const unmatched = [...images].filter(([model, entries]) => entries?.length && !inventoryModels.has(model)).length;
+    if (unmatched) snapshot.warnings.push(`Image Sheet ${title} has photo links for ${unmatched} model(s) with no matching inventory Model No.`);
+    return [{ title, images, visibleProducts, visibleModels }];
+  });
+
+  const driveLinks = photoSheets.flatMap(({ images, visibleModels }) =>
+    [...visibleModels].flatMap(model =>
+      (images.get(model) ?? []).flatMap(entry => entry.drive ? [entry.drive] : [])
+    )
+  );
+  const drivePhotos = await loadLaptopDrivePhotos(driveLinks, getGoogleDriveReadToken, dryRun);
+
+  for (const { title, images, visibleProducts, visibleModels } of photoSheets) {
+    const resolved = new Map<string, ProductPhoto[]>();
+    for (const model of visibleModels) {
+      const entries = images.get(model);
+      if (entries === null) continue;
+      const gallery: ProductPhoto[] = [];
+      let failed = false;
+      for (const { label, url, drive } of entries ?? []) {
+        if (drive) {
+          const result = drivePhotos.get(drivePhotoKey(drive));
+          if (result?.error) {
+            snapshot.warnings.push(`Image Sheet ${title}, ${model}, ${label}: ${result.error} Existing linked photos were kept.`);
+            failed = true;
+          } else if (result?.url) {
+            gallery.push({ url: result.url, label });
+          }
+        } else if (/^https:\/\//i.test(url) && !/^https:\/\/drive\.google\.com(?:[/:?#]|$)/i.test(url) && normalizeGallery([{ url, label }]).length) {
+          gallery.push({ url, label });
+        } else if (/^https:\/\/drive\.google\.com(?:[/:?#]|$)/i.test(url)) {
+          snapshot.warnings.push(`Image Sheet ${title}, ${model}, ${label}: use a Google Drive file link. Existing linked photos were kept.`);
+          failed = true;
+        }
+      }
+      if (!failed && (!dryRun || !entries?.some(entry => entry.drive))) resolved.set(model, normalizeGallery(gallery));
+    }
+    for (const product of visibleProducts) {
+      const gallery = resolved.get(modelNumberKey(product.fullSpecs.modelNumber));
+      if (gallery) product.fullSpecs.imageSheetGallery = gallery;
+    }
+  }
+  return snapshot;
 }
 
 // ---------------------------------------------------------------------------
@@ -1029,14 +1202,13 @@ export type SheetProductInput = {
   stockQuantity: number;
   specs?: Product["specs"];
   fullSpecs?: Product["fullSpecs"];
-  laptopUnit?: { code: string; serialNumber: string };
-  sheetFields?: {
-    statusCode?: string;
-    stockStatus?: string;
-    b2bPrice?: number;
-    wholesalePrice?: number;
-  };
 };
+
+const PRODUCTION_SHEET_NAMES: readonly string[] = productionSheets;
+
+export function isProductionSheetName(value: unknown): value is ProductionSheetName {
+  return typeof value === "string" && PRODUCTION_SHEET_NAMES.includes(value);
+}
 
 // Website-only keys of full_specs; they are not product specifications.
 const NON_SPEC_KEYS = new Set([
@@ -1044,6 +1216,8 @@ const NON_SPEC_KEYS = new Set([
   "serialNumber",
   "gallery",
   "galleryManagedBy",
+  "imageSheetGallery",
+  "modelNumber",
   "photoSource",
   "promotion",
   "variant",
@@ -1055,7 +1229,7 @@ const NON_SPEC_KEYS = new Set([
 // The laptop parser picks these fields out of the specs text by keyword, so a
 // bare value such as "8GB" is given the word that identifies it.
 const SPEC_KEYWORDS: Record<string, { pattern: RegExp; suffix: string }> = {
-  ram: { pattern: /\b(ram|memory|ddr\d*)\b/i, suffix: "RAM" },
+  ram: { pattern: /\b(ram|memory|(?:lp)?ddr\d*[a-z]*)\b/i, suffix: "RAM" },
   storage: { pattern: /\b(ssd|hdd|nvme|storage)\b/i, suffix: "storage" },
   display: { pattern: /\b(display|screen|inch|fhd|qhd|uhd|oled)\b/i, suffix: "display" },
   graphics: { pattern: /\b(graphics|gpu|geforce|radeon|iris)\b/i, suffix: "graphics" },
@@ -1107,7 +1281,7 @@ export function buildSheetProductRow(values: unknown[][], input: SheetProductInp
   const { headers, index: headerIndex } = findHeaderRow(
     values,
     sheet,
-    isLaptopSheet(sheet)
+    sheet === "Laptops"
       ? ["pur_no", "brand", "model", "qty"]
       : sheet === "Accessories"
         ? ["pur_no", "category", "brand", "model"]
@@ -1120,30 +1294,27 @@ export function buildSheetProductRow(values: unknown[][], input: SheetProductInp
     cells[column] = value;
   };
   const quantity = Math.max(0, Math.floor(input.stockQuantity));
-  const stockStatusIndex = stockStatusColumn(headers, values[headerIndex]);
-  const unitInventory = isLaptopSheet(sheet) && headers.includes("code") && headers.includes("sn");
+  const unitInventory = (sheet === "Laptops" && headers.includes("code") && headers.includes("sn")) || (sheet !== "Laptops" && headers.includes("sn") && headers.includes("qty"));
   if (unitInventory) {
     parseUnitAvailability(input.stockQuantity, values.length + 1, sheet);
-    const code = cleanText(input.laptopUnit?.code) || cleanText(input.fullSpecs?.code);
-    const serial = cleanText(input.laptopUnit?.serialNumber) || cleanText(input.fullSpecs?.serialNumber);
-    if (!code || !serial) {
-      throw badRequest("Enter the Laptop Code and Serial Number (SN) in the Add Product form.");
-    }
-    set(headers.indexOf("code"), code);
+    set(readStockStatusColumn(headers, sheet), quantity === 1 ? "Y" : "N");
+    const code = cleanText(input.fullSpecs?.code);
+    const serial = cleanText(input.fullSpecs?.serialNumber);
+    if (!code || (sheet === "Laptops" && !serial)) throw badRequest("Add Code and serialNumber specifications for this individual laptop, or add its row in the Laptops sheet.");
+    set(headers.indexOf("code") >= 0 ? headers.indexOf("code") : headers.indexOf("pur_no"), code);
     set(headers.indexOf("sn"), serial);
-  } else if (stockStatusIndex >= 0 && quantity > 1) {
-    throw badRequest("This tab uses one row per unit. Enter 0 or 1 for QTY.");
   }
   const price = input.price > 0 ? Math.round(input.price) : null;
   const warranty = cleanText((input.fullSpecs as Record<string, unknown> | undefined)?.warranty);
   const detail = specsToSheetDetail(input.specs, input.fullSpecs);
 
-  set(headers.indexOf("pur_no"), `WEB-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`);
+  if (!unitInventory) set(headers.indexOf("pur_no"), `WEB-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`);
   set(requireColumn(headers, sheet, "brand"), cleanText(input.brand));
   set(requireColumn(headers, sheet, "retail_price_mmk"), price);
+  set(headers.indexOf("model_no"), cleanText(input.fullSpecs?.modelNumber));
 
-  if (isLaptopSheet(sheet)) {
-    set(headers.indexOf(sheet === "Used Laptops" ? "condition" : "grade"), cleanText(input.fullSpecs?.condition));
+  if (sheet === "Laptops") {
+    set(headers.indexOf("grade"), cleanText(input.fullSpecs?.condition));
     set(requireColumn(headers, sheet, "model"), cleanText(input.name));
     set(requireColumn(headers, sheet, "specs_detail"), detail);
     set(requireColumn(headers, sheet, "warranty"), warranty);
@@ -1157,37 +1328,21 @@ export function buildSheetProductRow(values: unknown[][], input: SheetProductInp
       set(requireColumn(headers, sheet, "warranty"), warranty);
     } else {
       set(requireColumn(headers, sheet, "description"), cleanText(input.name));
-      set(headers.indexOf("specs"), detail);
-      set(headers.indexOf("warranty"), warranty);
+      set(headers.indexOf("specifications"), detail);
     }
     set(
-      requireInventoryColumn({
+      unitInventory ? requireColumn(headers, sheet, "qty") : requireInventoryColumn({
         values,
         headerIndex,
         headers,
         sheet,
-        directAliases: ["closingqty", "closing_qty", "closing_stock_qty"],
+        directAliases: ["closingqty", "closing_qty", "qty"],
         groupPrefixes: ["closing_inv", "closing_inventory"],
         subheaderAliases: ["qty", "quantity"],
         label: "Closing Qty",
       }),
       quantity
     );
-  }
-
-  const columns: (typeof sheetProductColumns)[ProductionSheetName] = !isLaptopSheet(sheet) && !headers.includes("in_stock_status")
-    ? { statusCode: "Status", stockStatus: "Stock status" }
-    : sheetProductColumns[sheet];
-  for (const field of ["statusCode", "stockStatus", "b2bPrice", "wholesalePrice"] as const) {
-    const value = input.sheetFields?.[field];
-    if (value === undefined || value === "") continue;
-
-    const column = columns[field];
-    if (!column) throw badRequest(`The "${productionSheetTitle(sheet)}" tab does not have a column for this price.`);
-    set(requireColumn(headers, sheet, normalizeHeader(column)), value);
-  }
-  if (stockStatusIndex >= 0 && quantity === 1 && !cleanText(input.sheetFields?.statusCode)) {
-    set(stockStatusIndex, "P");
   }
 
   return { rowNumber: values.length + 1, cells };
@@ -1207,23 +1362,22 @@ export async function appendSheetProduct(input: SheetProductInput) {
   const preview = parseProductionSheets({
     ...values,
     [input.sheet]: [...values[input.sheet], cells],
-  });
+  }, { quarantineInvalidLaptopRows: true });
   const added = preview.products.find(
-    (product) => product.sourceSheet === input.sheet && product.sourceRows.includes(rowNumber)
+    (product) => product.sourceSheet === input.sheet && product.rowQuantities.some(row => !row.tab && row.row === rowNumber)
   );
   if (!added) {
-    const issue = preview.skippedRows.find(row => row.sheet === input.sheet && row.rowNumber === rowNumber);
-    throw badRequest(issue?.reason ?? "This product could not be placed in the Google Sheet. Check its name.");
+    throw badRequest("This product could not be placed in the Google Sheet. Check its name.");
   }
   if (added.sourceRows.length > 1 && !added.unitInventory) {
     const others = added.sourceRows.filter((row) => row !== rowNumber).join(", ");
     throw conflict(
-      `The "${productionSheetTitle(input.sheet)}" tab already has this product (row ${others}). Change its stock there or edit the existing product instead of adding it again.`
+      `The "${input.sheet}" tab already has this product (row ${others}). Change its stock there or edit the existing product instead of adding it again.`
     );
   }
 
   const accessToken = await getAccessToken();
-  const range = sheetRange(input.sheet, `A${rowNumber}`);
+  const range = `'${values.tabs?.[input.sheet]?.title ?? input.sheet}'!A${rowNumber}`;
   const response = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(range)}?valueInputOption=RAW`,
     {
@@ -1260,41 +1414,25 @@ export type SheetRowDeletion =
  */
 export async function deleteSheetProductRows(sourceKey: string): Promise<SheetRowDeletion> {
   const { spreadsheetId } = getGoogleSheetsConfig();
-  const { products } = await fetchProductsSheet();
+  const { products, tabs } = await fetchProductsSheet();
   const product = products.find((item) => item.sourceKey === sourceKey);
   if (!product) return { status: "not_in_sheet" };
 
   const accessToken = await getAccessToken();
   const headers = { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" };
-  const metaResponse = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties(sheetId,title)`,
-    { headers, cache: "no-store", signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS) }
-  );
-  const meta = metaResponse.ok
-    ? ((await metaResponse.json()) as {
-        sheets?: { properties?: { sheetId?: number; title?: string } }[];
-      })
-    : null;
-  const title = productionSheetTitle(product.sourceSheet);
-  const sheetId = meta?.sheets?.find((sheet) => sheet.properties?.title === title)?.properties?.sheetId;
-  if (sheetId === undefined) {
-    throw badRequest(`Unable to find the "${title}" tab in the Google Sheet.`);
-  }
-
   // Bottom row first, so deleting one row never moves the next one.
-  const rows = [...new Set(product.sourceRows)].sort((a, b) => b - a);
+  const rows = [...product.rowQuantities].sort((a, b) => b.row - a.row);
+  const sheetId = tabs?.[product.sourceSheet]?.sheetId;
+  if (sheetId === undefined) throw badRequest("Unable to identify the product's inventory tab.");
+  const requests = rows.map(({ row }) => ({
+    deleteDimension: { range: { sheetId, dimension: "ROWS", startIndex: row - 1, endIndex: row } },
+  }));
   const response = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`,
     {
       method: "POST",
       headers,
-      body: JSON.stringify({
-        requests: rows.map((row) => ({
-          deleteDimension: {
-            range: { sheetId, dimension: "ROWS", startIndex: row - 1, endIndex: row },
-          },
-        })),
-      }),
+      body: JSON.stringify({ requests }),
       cache: "no-store",
       signal: AbortSignal.timeout(GOOGLE_API_TIMEOUT_MS),
     }
@@ -1305,7 +1443,7 @@ export async function deleteSheetProductRows(sourceKey: string): Promise<SheetRo
     throw badRequest("The product's rows could not be deleted from the Google Sheet.");
   }
 
-  return { status: "deleted", sheet: product.sourceSheet, rows: rows.reverse() };
+  return { status: "deleted", sheet: product.sourceSheet, rows: rows.reverse().map(({ row }) => row) };
 }
 
 export function hasGoogleSheetsConfig() {
@@ -1315,7 +1453,7 @@ export function hasGoogleSheetsConfig() {
   );
 }
 
-export function columnLetter(index: number) {
+function columnLetter(index: number) {
   let letters = "";
   for (let i = index; i >= 0; i = Math.floor(i / 26) - 1) {
     letters = String.fromCharCode(65 + (i % 26)) + letters;
@@ -1323,32 +1461,39 @@ export function columnLetter(index: number) {
   return letters;
 }
 
+type StockColumns = Pick<ReturnType<typeof parseProductionSheets>, "quantityColumns" | "stockStatusColumns" | "tabs">;
+type SheetCellWrite = { range: string; values: (string | number)[][] };
+type StockCellChange = Pick<StockRow, "row" | "tab"> & { from: number; to: number };
+
+function stockCellWrites(columns: StockColumns, sheet: InventoryTab, row: number, quantity: number) {
+  if (sheet === "Used Laptop") return [];
+  const title = columns.tabs?.[sheet]?.title ?? sheet;
+  const write = (column: number, value: string | number): SheetCellWrite =>
+    ({ range: `'${title}'!${columnLetter(column)}${row}`, values: [[value]] });
+  const quantityColumn = columns.quantityColumns[sheet];
+  if (quantityColumn === undefined) throw badRequest(`Unable to find the quantity column in "${title}".`);
+  const cells = [write(quantityColumn, quantity)];
+  const statusColumn = columns.stockStatusColumns[sheet];
+  if (statusColumn !== undefined) cells.push(write(statusColumn, quantity === 1 ? "Y" : "N"));
+  return cells;
+}
+
 export type SheetQuantityUpdate = {
   units?: LaptopSheetUnit[];
   sourceKey: string;
   sheet: ProductionSheetName;
-  cells: { row: number; from: number; to: number }[];
+  cells: StockCellChange[];
   /** Units that could not be deducted because the workbook rows held less
    *  stock than the storefront sold (workbook was already behind). */
   shortfall: number;
-  /** Change in sellable units when a status code gates the quantity cells. */
-  availabilityDelta?: number;
   /** The product's workbook total after this write. Callers persist it as the
    *  new sync baseline so the next import does not re-apply the deduction. */
   sheetQuantityAfter: number;
 };
 
-function sheetAvailabilityDelta(rows: SheetRowQuantity[], cells: SheetQuantityUpdate["cells"]) {
-  const byRow = new Map(rows.map(row => [row.row, row]));
-  return cells.reduce((sum, cell) => {
-    const row = byRow.get(cell.row);
-    if (row?.statusAllowsSale === false) return sum;
-    return sum + (row?.statusAllowsSale ? Number(cell.to === 1) - Number(cell.from === 1) : cell.to - cell.from);
-  }, 0);
-}
-
 /**
- * Deducts ordered units from the workbook's quantity cells. Rows are re-read at call time so the
+ * Deducts ordered units from the workbook and updates their stock flags.
+ * Rows are re-read at call time so the
  * deduction applies to the workbook's current numbers, walking a product's
  * source rows top-down until the ordered quantity is covered.
  *
@@ -1362,12 +1507,12 @@ export async function decrementSheetQuantities(
   if (wanted.length === 0) return [];
 
   const { spreadsheetId } = getGoogleSheetsConfig();
-  const { products, quantityColumns } = await fetchProductsSheet();
+  const sheet = await fetchProductsSheet();
   const bySourceKey = new Map(
-    products.map((product) => [product.sourceKey, product])
+    sheet.products.map((product) => [product.sourceKey, product])
   );
   const updates: SheetQuantityUpdate[] = [];
-  const data: { range: string; values: number[][] }[] = [];
+  const data: SheetCellWrite[] = [];
 
   for (const item of wanted) {
     const product = bySourceKey.get(item.sourceKey);
@@ -1383,7 +1528,6 @@ export async function decrementSheetQuantities(
       continue;
     }
 
-    const column = columnLetter(quantityColumns[product.sourceSheet]);
     const cells: SheetQuantityUpdate["cells"] = [];
     let remaining = item.quantity;
 
@@ -1399,13 +1543,11 @@ export async function decrementSheetQuantities(
       remaining -= deduction;
       cells.push({
         row: rowQuantity.row,
+        ...(rowQuantity.tab ? { tab: rowQuantity.tab } : {}),
         from: rowQuantity.quantity,
         to: rowQuantity.quantity - deduction,
       });
-      data.push({
-        range: sheetRange(product.sourceSheet, `${column}${rowQuantity.row}`),
-        values: [[rowQuantity.quantity - deduction]],
-      });
+      data.push(...stockCellWrites(sheet, rowQuantity.tab ?? product.sourceSheet, rowQuantity.row, rowQuantity.quantity - deduction));
     }
 
     updates.push({
@@ -1414,7 +1556,10 @@ export async function decrementSheetQuantities(
       sheet: product.sourceSheet,
       cells,
       shortfall: remaining,
-      sheetQuantityAfter: Math.max(0, (product.stockQuantity ?? 0) + sheetAvailabilityDelta(product.rowQuantities, cells)),
+      sheetQuantityAfter: Math.max(
+        0,
+        (product.stockQuantity ?? 0) - (item.quantity - remaining)
+      ),
     });
   }
 
@@ -1427,10 +1572,10 @@ export async function decrementSheetQuantities(
   return updates;
 }
 
-/** Writes quantity cells in one batch. Shared by deduction and restock. */
+/** Writes stock quantities and flags together in one request. */
 async function writeQuantityCells(
   spreadsheetId: string,
-  data: { range: string; values: number[][] }[],
+  data: SheetCellWrite[],
   failureMessage: string
 ) {
   if (data.length === 0) return;
@@ -1477,7 +1622,7 @@ export function allocatedSheetRows(product: ProductSheetRow, units: LaptopSheetU
   }
   return units.flatMap(unit => {
     const current = product.sheetUnits?.find(candidate => candidate.key === unit.key);
-    return current ? [{ row: current.row, quantity: rawSheetQuantity(current) }] : [];
+    return current ? [{ row: current.row, quantity: current.quantity, ...(current.tab ? { tab: current.tab } : {}) }] : [];
   });
 }
 
@@ -1551,7 +1696,7 @@ export function readSheetDeductionRecord(value: unknown): SheetRestockItem[] {
  * the product's first row. Pure, so it can be tested without Google.
  */
 export function planSheetRestock(
-  currentRows: { row: number; quantity: number }[],
+  currentRows: StockRow[],
   quantity: number,
   preferredRows: { row: number; quantity: number }[] = [],
   unitInventory = false
@@ -1561,7 +1706,7 @@ export function planSheetRestock(
     const cells = currentRows.flatMap(row => {
       if (row.quantity !== 0 || remaining <= 0) return [];
       remaining -= 1;
-      return [{ row: row.row, from: 0, to: 1 }];
+      return [{ row: row.row, ...(row.tab ? { tab: row.tab } : {}), from: 0, to: 1 }];
     });
     return { cells, unrestored: remaining };
   }
@@ -1588,7 +1733,7 @@ export function planSheetRestock(
     remaining = 0;
   }
 
-  const cells = currentRows.flatMap((row) => {
+  const cells: StockCellChange[] = currentRows.flatMap((row) => {
     const added = additions.get(row.row);
     return added
       ? [{ row: row.row, from: row.quantity, to: row.quantity + added }]
@@ -1630,16 +1775,20 @@ export async function incrementSheetQuantities(items: SheetRestockItem[]) {
   if (grouped.size === 0) return [];
 
   const { spreadsheetId } = getGoogleSheetsConfig();
-  const { products, quantityColumns } = await fetchProductsSheet();
+  const sheet = await fetchProductsSheet();
+  const { products } = sheet;
   const bySourceKey = new Map(
     products.map((product) => [product.sourceKey, product])
   );
+  const byUnit = new Map(products.flatMap(product =>
+    (product.sheetUnits ?? []).map(unit => [unit.key, product] as const)
+  ));
   const updates: SheetQuantityUpdate[] = [];
-  const data: { range: string; values: number[][] }[] = [];
+  const data: SheetCellWrite[] = [];
 
   for (const item of grouped.values()) {
-    const product = bySourceKey.get(item.sourceKey)
-      ?? products.find(candidate => candidate.sheetUnits?.some(unit => unit.key === item.sourceKey));
+    const product = bySourceKey.get(item.sourceKey) ?? byUnit.get(item.sourceKey)
+      ?? (item.units?.[0] ? byUnit.get(item.units[0].key) : undefined);
 
     if (!product) {
       updates.push({
@@ -1652,41 +1801,28 @@ export async function incrementSheetQuantities(items: SheetRestockItem[]) {
       continue;
     }
 
-    const column = columnLetter(quantityColumns[product.sourceSheet]);
     const legacyUnit = product.sheetUnits?.find(unit => unit.key === item.sourceKey);
-    const statusGated = product.rowQuantities.some(row => row.statusAllowsSale !== undefined);
-    const originalRows = new Set(item.rows?.map(row => row.row));
-    const binaryRows = statusGated
-      ? product.rowQuantities
-        .filter(row => row.statusAllowsSale || originalRows.has(row.row))
-        .sort((left, right) => Number(originalRows.has(right.row)) - Number(originalRows.has(left.row)))
-        .map(row => ({ row: row.row, quantity: rawSheetQuantity(row) }))
-      : product.rowQuantities;
     const preferred = product.unitInventory && item.units
       ? allocatedSheetRows(product, item.units, item.quantity)
-      : legacyUnit ? [{ row: legacyUnit.row, quantity: rawSheetQuantity(legacyUnit) }] : binaryRows;
+      : legacyUnit ? [{ row: legacyUnit.row, quantity: legacyUnit.quantity }] : product.rowQuantities;
     const { cells, unrestored } = planSheetRestock(
       preferred,
       item.quantity,
       item.rows,
-      product.unitInventory || statusGated
+      product.unitInventory
     );
 
     for (const cell of cells) {
-      data.push({
-        range: sheetRange(product.sourceSheet, `${column}${cell.row}`),
-        values: [[cell.to]],
-      });
+      data.push(...stockCellWrites(sheet, cell.tab ?? product.sourceSheet, cell.row, cell.to));
     }
 
-    const availabilityDelta = sheetAvailabilityDelta(product.rowQuantities, cells);
     updates.push({
       sourceKey: item.sourceKey,
       sheet: product.sourceSheet,
       cells,
       shortfall: unrestored,
-      ...(statusGated ? { availabilityDelta } : {}),
-      sheetQuantityAfter: (product.stockQuantity ?? 0) + availabilityDelta,
+      sheetQuantityAfter:
+        (product.stockQuantity ?? 0) + (item.quantity - unrestored),
     });
   }
 
@@ -1710,13 +1846,13 @@ export async function incrementSheetQuantities(items: SheetRestockItem[]) {
  * without Google.
  */
 export function planSheetQuantitySet(
-  currentRows: { row: number; quantity: number }[],
+  currentRows: StockRow[],
   target: number,
   unitInventory = false
 ) {
   const wanted = Math.max(0, Math.floor(target));
   const total = currentRows.reduce((sum, row) => sum + Math.max(0, row.quantity), 0);
-  const cells: { row: number; from: number; to: number }[] = [];
+  const cells: StockCellChange[] = [];
 
   if (currentRows.length === 0 || wanted === total) return { cells, total };
 
@@ -1726,7 +1862,7 @@ export function planSheetQuantitySet(
       for (const row of currentRows) {
         if (remaining <= 0) break;
         if (row.quantity !== 0) continue;
-        cells.push({ row: row.row, from: 0, to: 1 });
+        cells.push({ row: row.row, ...(row.tab ? { tab: row.tab } : {}), from: 0, to: 1 });
         remaining -= 1;
       }
       if (remaining > 0) throw badRequest("Add a new Code/SN row for each additional laptop.");
@@ -1747,7 +1883,7 @@ export function planSheetQuantitySet(
     const removal = Math.min(Math.max(0, row.quantity), remaining);
     if (removal <= 0) continue;
     remaining -= removal;
-    cells.push({ row: row.row, from: row.quantity, to: row.quantity - removal });
+    cells.push({ row: row.row, ...(row.tab ? { tab: row.tab } : {}), from: row.quantity, to: row.quantity - removal });
   }
 
   return { cells, total };
@@ -1758,11 +1894,10 @@ export type SheetQuantitySetResult =
   | {
       status: "updated";
       sheet: ProductionSheetName;
-      cells: { row: number; from: number; to: number }[];
+      cells: StockCellChange[];
       /** The product's sheet total before the write (may include unsynced edits). */
       sheetQuantityBefore: number;
       sheetQuantityAfter: number;
-      sheetUnits?: LaptopSheetUnit[];
     };
 
 /**
@@ -1777,49 +1912,27 @@ export async function setSheetProductQuantity(
   target: number
 ): Promise<SheetQuantitySetResult> {
   const { spreadsheetId } = getGoogleSheetsConfig();
-  const { products, quantityColumns } = await fetchProductsSheet();
-  const product = products.find((item) => item.sourceKey === sourceKey);
+  const sheet = await fetchProductsSheet();
+  const product = sheet.products.find((item) => item.sourceKey === sourceKey);
 
   if (!product) return { status: "not_in_sheet" };
 
-  const column = columnLetter(quantityColumns[product.sourceSheet]);
-  const statusGated = product.rowQuantities.some(row => row.statusAllowsSale !== undefined);
-  const editableRows = statusGated
-    ? product.rowQuantities.filter(row => row.statusAllowsSale && rawSheetQuantity(row) <= 1)
-    : product.rowQuantities;
-  if (statusGated && (!Number.isInteger(target) || target < 0 || target > editableRows.length)) {
-    throw badRequest(`Only ${editableRows.length} rows for this product have In-Stock Status P and a valid QTY. Update the workbook to increase available stock.`);
-  }
   if (product.unitInventory && (!Number.isInteger(target) || target < 0 || target > product.rowQuantities.length)) {
     throw badRequest(`This model has ${product.rowQuantities.length} physical laptop rows. Stock must be between 0 and that total.`);
   }
-  const { cells, total } = planSheetQuantitySet(editableRows, target, product.unitInventory || statusGated);
+  const { cells, total } = planSheetQuantitySet(product.rowQuantities, target, product.unitInventory);
 
   await writeQuantityCells(
     spreadsheetId,
-    cells.map((cell) => ({
-      range: sheetRange(product.sourceSheet, `${column}${cell.row}`),
-      values: [[cell.to]],
-    })),
+    cells.flatMap((cell) => stockCellWrites(sheet, cell.tab ?? product.sourceSheet, cell.row, cell.to)),
     "Unable to write the new stock quantity to the production Google Sheet."
   );
 
-  const quantitiesByRow = new Map(cells.map(cell => [cell.row, cell.to]));
-  const sheetUnits = product.sheetUnits?.map(unit => {
-    const updatedQuantity = quantitiesByRow.get(unit.row);
-    if (updatedQuantity === undefined) return unit;
-    return {
-      ...unit,
-      quantity: updatedQuantity,
-      ...(unit.sheetQuantity !== undefined ? { sheetQuantity: updatedQuantity } : {}),
-    };
-  });
   return {
     status: "updated",
     sheet: product.sourceSheet,
     cells,
     sheetQuantityBefore: total,
     sheetQuantityAfter: Math.max(0, Math.floor(target)),
-    ...(sheetUnits ? { sheetUnits } : {}),
   };
 }

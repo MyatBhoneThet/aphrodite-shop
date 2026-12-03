@@ -1,3 +1,4 @@
+import { isCompatiblePcPart } from "./pc-compatibility";
 import { effectiveProductPrice } from "./promotions";
 import type { Product } from "../data/products";
 import {
@@ -79,7 +80,7 @@ function needsDedicatedGpu(purpose: PcBuildPurpose) {
 function candidateGroups(products: Product[]) {
   const groups = new Map<Exclude<PcPartKind, "other">, Product[]>();
   for (const product of products) {
-    if (product.stock !== "In Stock" || !Number.isFinite(effectiveProductPrice(product)) || effectiveProductPrice(product) <= 0) continue;
+    if (product.stock !== "In Stock" || (product.availableQuantity != null && product.availableQuantity <= 0) || !Number.isFinite(effectiveProductPrice(product)) || effectiveProductPrice(product) <= 0) continue;
     if (getProductFamily(product) !== "pc_part") continue;
     const kind = classifyPcPart(product);
     if (kind === "other") continue;
@@ -140,7 +141,9 @@ function makePlan(
 
   for (let index = 0; index < kinds.length; index += 1) {
     const kind = kinds[index];
-    const available = compatibilityFiltered(kind, groups.get(kind) ?? [], parts, warnings);
+    const selected = Object.fromEntries(parts.map(part => [part.kind, part.product]));
+    const compatible = (groups.get(kind) ?? []).filter(product => isCompatiblePcPart(kind, product, selected));
+    const available = compatibilityFiltered(kind, compatible, parts, warnings);
     if (!available.length) {
       missing.push(partLabels[kind]);
       continue;
@@ -154,7 +157,9 @@ function makePlan(
     const maximumForPart = Math.max(0, remaining - reserve);
     const desired = targetBudget * (weights[kind] ?? 0.05);
     const affordable = available.filter((product) => effectiveProductPrice(product) <= maximumForPart);
-    const pool = affordable.length ? affordable : available.slice(0, 1);
+    const spent = parts.reduce((sum, part) => sum + effectiveProductPrice(part.product), 0);
+    const pool = affordable.length ? affordable : available.filter(product => effectiveProductPrice(product) <= input.maximumBudget - spent).slice(0, 1);
+    if (!pool.length) { missing.push(partLabels[kind]); warnings.push(`${partLabels[kind]} cannot fit within the maximum budget.`); continue; }
     const product = [...pool].sort(
       (left, right) => Math.abs(effectiveProductPrice(left) - desired) - Math.abs(effectiveProductPrice(right) - desired)
     )[0];
@@ -174,6 +179,9 @@ function makePlan(
   }
   if (board && memory && !extractMemoryType(board)) {
     warnings.push("Motherboard memory type is missing, so RAM generation needs manual confirmation.");
+  }
+  if (cpu && /\b(?:\d{4,5}K?F|\d{4}F)\b/i.test(cpu.name) && !parts.some(part => part.kind === "gpu")) {
+    missing.push("Graphics card"); warnings.push("This processor has no integrated graphics; a graphics card is required.");
   }
   if (needsDedicatedGpu(input.purpose) && !parts.some((part) => part.kind === "gpu")) {
     warnings.push("This use requires a dedicated graphics card, but no in-stock GPU was available in the loaded catalogue.");
@@ -201,7 +209,20 @@ export function generatePcBuilds(products: Product[], input: PcBuildInput) {
     ["Balanced", Math.round((minimumBudget + maximumBudget) / 2)],
     ["Performance", maximumBudget],
   ] as const;
-  const plans = targets.map(([label, target]) => makePlan(groups, safeInput, label, target));
+    const diverse = (items: Product[]) => items.length <= 20 ? items : [...items.slice(0, 10), ...items.slice(-10)];
+  const cpus = diverse(groups.get("cpu") ?? []);
+  const boards = diverse(groups.get("motherboard") ?? []);
+  const plans = targets.map(([label, target]) => {
+    const alternatives: PcBuildPlan[] = [makePlan(groups, safeInput, label, target)];
+    for (const cpu of cpus) {
+      for (const board of boards) {
+        if (!isCompatiblePcPart("motherboard", board, { cpu })) continue;
+        const platform = new Map(groups); platform.set("cpu", [cpu]); platform.set("motherboard", [board]);
+        alternatives.push(makePlan(platform, safeInput, label, target));
+      }
+    }
+    return alternatives.sort((a,b) => a.missing.length - b.missing.length || Number(b.withinRequestedRange) - Number(a.withinRequestedRange) || Math.abs(a.total - target) - Math.abs(b.total - target))[0];
+  });
   const seen = new Set<string>();
   return plans.filter((plan) => {
     const signature = plan.parts.map((part) => part.product.id).join(",");

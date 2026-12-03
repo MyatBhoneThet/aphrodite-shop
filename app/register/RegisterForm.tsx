@@ -144,7 +144,7 @@ export default function RegisterForm({
 
   return (
     <AuthShell
-      title={isWholesale ? "Create a wholesale account" : "Create your account"}
+      title={isWholesale ? "Create a business account" : "Create your account"}
       subtitle={
         isWholesale
           ? "For shops and resellers buying in bulk. You need a one-time registration code from Aphrodite."
@@ -185,7 +185,7 @@ export default function RegisterForm({
                 : "text-zinc-600 hover:text-zinc-950"
             }`}
           >
-            {value === "retail" ? "Personal" : "Wholesale"}
+            {value === "retail" ? "Personal" : "Business"}
           </button>
         ))}
       </div>
@@ -319,7 +319,7 @@ export default function RegisterForm({
           {isSubmitting
             ? "Creating account..."
             : isWholesale
-            ? "Create wholesale account"
+            ? "Create business account"
             : "Create account"}
         </button>
 

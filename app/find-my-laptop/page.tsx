@@ -1,5 +1,6 @@
 "use client";
 
+import { useLanguage } from "../lib/language";
 import ProductPrice from "../components/ProductPrice";
 import { effectiveProductPrice } from "../lib/promotions";
 
@@ -13,6 +14,7 @@ import {
   SCREEN_CHOICES,
   recommendLaptops,
   type QuizAnswers,
+  type QuizResult,
   type ScreenPreference,
 } from "../lib/laptop-quiz";
 import { productPhotos } from "../lib/product-gallery";
@@ -41,6 +43,7 @@ const STEPS = ["Budget", "Main use", "Screen size"];
 
 export default function FindMyLaptopPage() {
   const { user } = useCurrentUser();
+  const { language } = useLanguage();
   const deliveryEstimate = useDeliveryEstimate(Boolean(user && user.role !== "admin" && user.role !== "staff"));
   const [products, setProducts] = useState<Product[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -52,6 +55,8 @@ export default function FindMyLaptopPage() {
   const [use, setUse] = useState<QuizAnswers["use"] | null>(null);
   const [screen, setScreen] = useState<ScreenPreference | null>(null);
   const [answers, setAnswers] = useState<QuizAnswers | null>(null);
+  const [advice,setAdvice]=useState<{key:string;result:QuizResult;explanation:string;source:string}|null>(null);
+  const [advising,setAdvising]=useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,9 +64,9 @@ export default function FindMyLaptopPage() {
     async function loadProducts() {
       try {
         const loaded: Product[] = [];
-        for (let offset = 0; !cancelled; offset += 100) {
+        for (let offset = 0; offset < 10000; offset += 100) {
           const response = await fetch(
-            `/api/products?limit=100&offset=${offset}`,
+            `/api/products?sourceSheet=Laptops&limit=100&offset=${offset}`,
             { cache: "no-store" }
           );
           const data = (await response.json().catch(() => null)) as
@@ -102,10 +107,24 @@ export default function FindMyLaptopPage() {
     [products]
   );
 
-  const result = useMemo(
+  const ruleResult = useMemo(
     () => (answers && !isLoading ? recommendLaptops(products, answers) : null),
     [products, answers, isLoading]
   );
+
+  const adviceKey=JSON.stringify([answers,language]);
+  const currentAdvice=advice?.key===adviceKey?advice:null;
+  const result=currentAdvice?.result??ruleResult;
+  async function reviewMatches(){
+    if(!answers)return;
+    setAdvising(true);
+    try{
+      const response=await fetch("/api/laptop-finder",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...answers,language})});
+      const data=await response.json();if(!response.ok)throw new Error(data.error??"Unable to review matches.");
+      setAdvice({...data,key:adviceKey});
+    }catch(err){setError(err instanceof Error?err.message:"Unable to review matches.");}
+    finally{setAdvising(false);}
+  }
 
   function showResults(chosenScreen: ScreenPreference) {
     if (!use) return;
@@ -445,6 +464,10 @@ export default function FindMyLaptopPage() {
               </button>
             </div>
 
+            {result.picks.length>0&&<div className="mt-5 rounded-2xl border border-zinc-200 bg-white p-4">
+              <button type="button" onClick={()=>void reviewMatches()} disabled={advising} className="rounded-xl bg-zinc-950 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{advising?"Reviewing your laptop matches…":"Review matches with AI"}</button>
+              {currentAdvice&&<p role="status" className="mt-3 whitespace-pre-line text-sm leading-6 text-zinc-600">{currentAdvice.source==="gemini+rules"?currentAdvice.explanation:"AI is currently unavailable. Your matches still use the current catalogue and recommendation rules."}</p>}
+            </div>}
             {result.notes.map((note) => (
               <p
                 key={note}

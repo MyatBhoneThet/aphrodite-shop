@@ -61,8 +61,6 @@ The browser calls only same-origin `/api/*` routes. `app/lib/backend.ts` contain
 | `GOOGLE_SHEETS_CLIENT_EMAIL` | For Sheets sync | Server only | Google service-account email. |
 | `GOOGLE_SHEETS_PRIVATE_KEY` | For Sheets sync | Secret, server only | PEM private key; escaped `\n` is accepted. |
 | `GOOGLE_SHEETS_SPREADSHEET_ID` | Optional | Server only | Overrides the built-in production inventory spreadsheet ID. |
-| `GOOGLE_DRIVE_PHOTO_FOLDER_ID` | For Photo tab imports | Server only | ID of the Drive folder shared with the catalog sync account. |
-| `STOREFRONT_IN_STOCK_ONLY` | Optional | Server only | Defaults the public catalog to in-stock products when set to `true`. |
 | `APP_URL` | For email links and social sign-in | Server only | Public website URL, such as `http://localhost:3000` locally. Also builds the password-reset link and every social sign-in callback, so it must match the site exactly and be allow-listed in Supabase (and with LINE). |
 | `LINE_LOGIN_CHANNEL_ID` | For LINE sign-in | Server only | LINE Login channel id. Supabase has no LINE provider, so this app is the OAuth client itself. Blank hides the LINE button. |
 | `LINE_LOGIN_CHANNEL_SECRET` | For LINE sign-in | Secret, server only | LINE Login channel secret. Never prefix with `NEXT_PUBLIC_`. |
@@ -74,7 +72,7 @@ The browser calls only same-origin `/api/*` routes. `app/lib/backend.ts` contain
 | `GEMINI_API_KEY` | Optional | Secret, server only | Turns on AI answers in the storefront **Instant help** assistant. Without it the assistant still works using its free built-in rules. Never prefix with `NEXT_PUBLIC_`. |
 | `GEMINI_MODEL` | Optional | Server only | Pins one Gemini model id. Left unset, the server asks Google which models the key can use and picks a `flash` one, so an upstream rename cannot break the assistant. |
 
-Do not set `NODE_ENV` in `.env.local`; Next.js selects it for `dev`, `build`, and tests. Use separate credentials/projects for development, staging, and production. Google sync expects the `New & Clearance Laptops`, `Used Laptop`, `Accessories`, and `PC Components` tabs.
+Do not set `NODE_ENV` in `.env.local`; Next.js selects it for `dev`, `build`, and tests. Use separate credentials/projects for development, staging, and production. Google sync expects the production `Laptops`, `Accessories`, and `PC Parts` tabs (see Google Sheets product sync below).
 
 ## Authentication and roles
 
@@ -104,15 +102,7 @@ npm start          # run the production Next.js server
 npm audit --audit-level=low
 ```
 
-Before merging, run lint, type checking, tests, build, and the package audit. Review the audit results against the installed dependency tree before applying fixes.
-
-## Next.js security upgrades
-
-This checkout's `package-lock.json` resolves Next.js to `16.4.0`. Run `npm ls next --depth=0` to check the installed version. A Next.js upgrade prompt for this checkout proposed `16.4.6`.
-
-Next.js DevTools can show a Vulnerability Insight with a prompt for a coding agent. `experimental.agentUpgrade` controls upgrade reminders and the default agent upgrade policy. When the setting is omitted, Next.js uses the `security` policy. An upgrade starts when you choose **Upgrade now** or explicitly start the agent workflow. [Next.js upgrade reminders](https://nextjs.org/docs/app/api-reference/config/next-config-js/agentUpgrade)
-
-The upgrade tooling may run through `next@canary` even when the target for the app is a stable release. After an upgrade, review the dependency and lockfile changes and run the checks in [Commands](#commands). [Next.js coding agent upgrade guide](https://nextjs.org/docs/app/guides/upgrading/agent-upgrade)
+Before merging, run lint, type checking, tests, build, and the package audit. Two moderate PostCSS advisories may remain through the pinned Next.js version; do not use `npm audit fix --force`, because its proposed remediation is breaking. Update Next/React together to a patched stable release and rerun all checks.
 
 ## Docker
 
@@ -142,13 +132,11 @@ For horizontally scaled self-hosting, replace the in-memory login limiter with a
 
 ## Google Sheets product sync
 
-The **Laptops** catalog includes **Used Laptops** from the **Used Laptop** tab (gid 160235083), using Closing Stock Qty and Retail Price (MMK), and **New & Clearance Laptops** from the **New & Clearance Laptops** tab (`gid=1998106105`) in the shared workbook. Each row is one physical laptop identified by **Code + SN**, even when several rows share a model and specifications. A row with both **In-Stock Status** and **QTY** counts as sellable when the status is `P` and the quantity is `1`. This applies to **New & Clearance Laptops**, **Accessories**, and **PC Components**. The **Used Laptop** tab uses **Closing Stock Qty**. Matching laptop model/specification/condition rows share one purchasable product whose stock is the number of available serials. Checkout reserves distinct Code/SN units and changes their QTY cells from 1 to 0. Cancellations restore those exact QTY cells. Enter additional units on new rows with their Code and SN. Apply [the laptop stock-status migration](supabase/migrations/20261130000200_reconcile_laptop_stock_status.sql) before deploying this rule so pending serial changes reconcile against the raw QTY.
+Laptop inventory uses the **Laptops** tab (`gid=1998106105`) in the shared workbook, replacing **Laptops1**. Each row is one physical laptop identified by **Code + SN**, even when several rows share a model and specifications. **QTY** must be `0` (unavailable) or `1` (available); other stock-status columns do not override it. Matching model/specification/condition rows share one purchasable product; its stock is the sum of available serial rows. Checkout atomically reserves random distinct Code/SN units, records them on the order line, and changes exactly those QTY cells from 1 to 0. A quantity of two receives two serials. Cancellations restore those exact units. Admin stock totals cannot exceed the number of physical rows. Code/SN identities remain stable when rows move. Enter new individual units with their Code and SN in the sheet; the admin form also accepts `code` and `serialNumber` in its full specifications JSON.
 
-**Retail Price** supplies the displayed customer price in MMK. **Wholesale & SI Price update** supplies eligible wholesale accounts' prices with their existing minimum quantities. **B2B Price update** supplies the separate B2B account price from one unit; a blank value falls back to retail. Apply `supabase/migrations/20261110060156_laptop_unit_wholesale.sql` and `supabase/migrations/20261110070823_pooled_laptop_serial_checkout.sql` before syncing this layout. Apply `supabase/migrations/20261130000300_separate_b2b_accounts_and_sheet_prices.sql` to separate the price lists and enable admin-managed B2B accounts. The migration preserves existing wholesale account assignments and prices. A sync replaces the former serial listings with shared model/specification pools; old product URLs and regular carts are linked to their pool. Private serial inventory is stored in products.sheet_units; buyers see only the public available quantity and the serials assigned to their own order. Pending sheet writes are retried by sync without reintroducing sold serials. Run **Dry Run** to review that replacement first.
+**Retail Price** supplies the displayed customer price in MMK. **Wholesale & SI Price update** supplies eligible wholesale customers' fixed price from one unit. **B2B Price update** is reserved for later and never substitutes for either price. Apply `supabase/migrations/20261110060156_laptop_unit_wholesale.sql` before syncing this layout. It retains the existing three-unit minimum for other sheet products and the existing approved-business/active-price-list eligibility rules. Also apply `supabase/migrations/20261110070823_pooled_laptop_serial_checkout.sql` for pooled stock and atomic serial allocation. A sync replaces the former serial listings with shared model/specification pools; old product URLs and regular carts are linked to their pool. Private serial inventory is stored in products.sheet_units; buyers see only the public available quantity and the serials assigned to their own order. Pending sheet writes are retried by sync without reintroducing sold serials. Run **Dry Run** to review that replacement first.
 
 **Specs ( Details )** splits on `/` (or the legacy bullet separator) into processor, RAM, storage, graphics, and display. **Warranty** and **Grade** supply warranty and condition. The former laptop column layout remains readable for compatibility.
-
-In the current **New & Clearance Laptops** layout, **Pur no** holds the laptop code and **Classicification** supplies its condition. On **Used Laptop**, the code is in the unlabeled column between **Buying Date** and **Grade**. **Accessories** and **PC Components** use **Classicification** for category, **Model** for name, **Specs ( Details )** for specifications, and **QTY** for stock. Their **Wholesale & SI Price update** supplies eligible wholesale pricing with a three-unit minimum.
 
 Promotion prices are temporarily paused by `PROMOTION_PRICES_ENABLED` in `app/lib/promotions.ts`. Stored promotion data is retained, but no promotion prices, sale badges, or promotion sections are active; previews, carts, checkout, filtering, and price alerts use retail or eligible wholesale pricing.
 
@@ -156,17 +144,13 @@ Storefront cards collapse duplicate products within each source tab and category
 
 Configure the Google service-account email and private key, share the APD Sheet with that email, apply the database migrations, and use **Admin → Google Sheet Sync**. The shared spreadsheet ID is built in; `GOOGLE_SHEETS_SPREADSHEET_ID` is only needed to override it. **Dry Run** parses, groups, and validates without writing; **Sync Products** performs a batched source-key upsert after an authenticated administrator check. The storefront loads the complete catalogue in pages and separates laptops, accessories, and PC parts.
 
-### Model photos
+### Product Image Sheet
 
-Apply [the model photo migration](supabase/migrations/20261130000000_sheet_model_photos.sql) and [the gallery count migration](supabase/migrations/20261130000100_remove_sheet_gallery_count_limit.sql) before deploying the updated catalog. Enable the Google Drive API in the sync service account's Google Cloud project and share the dedicated Drive folder with that account. Set `GOOGLE_DRIVE_PHOTO_FOLDER_ID` to the ID from the folder URL. For Cloud Build, pass `_DRIVE_PHOTO_FOLDER_ID` as a substitution. The Drive folder can stay restricted. Synced copies are public in the existing Supabase `product-photos` bucket.
+Set `GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID` to the ID of the photo workbook (`1CqxvxZlEa18RWeNregf-OXDCS1aaeLdsL0RjPkThmj4` for the Aphrodite Image Sheet). For Cloud Build, set the `_GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID` substitution. Give the existing Google Sheets service account Viewer access to that workbook. The **Laptops**, **Accessories**, and **PC Components** tabs use the headers **Model No**, **Front**, **Back**, **Left Side**, **Right Side**, **Open / Top**, and **Detail** in `A1:G1`. Additional columns named **Photo Link 1**, **Photo Link 2**, and so on also work.
 
-If the sync report says the photo migration is missing, apply it to the Supabase project configured for the running app. Stock and prices can sync during the rollout, and the first sync after the migration fills in the workbook model keys.
+Paste Google Drive file links or direct public HTTPS image URLs into the photo cells. For Drive links, set `GOOGLE_DRIVE_PHOTO_FOLDER_ID` to the dedicated photo folder shared with the sync service account. The sync copies JPG, PNG, and WebP files up to 5 MB from that folder or its subfolders into the storefront’s photo storage. Square, portrait, and landscape photos fit the product cards and gallery at their original proportions. Inventory sync matches the photo row to the inventory Model No. within the corresponding tab, ignoring letter case and extra spacing. For in-stock and Coming Soon products, the first filled angle becomes the cover and existing photos follow the linked gallery. For Clearance Grade B laptops with a manually managed gallery, those photos come first. Missing links leave the regular gallery available. If the image workbook cannot be read or a model appears more than once, the sync keeps its last saved linked photos and reports a warning.
 
-1. Upload JPG, PNG, or WebP files up to 5 MB into that folder or a model subfolder within it.
-2. On **Photo**, keep **Model** or **Name** in B2. Starting on row 3, copy a value from an inventory tab's **Model** column into B and paste one Drive file URL per cell from C onward. Add columns as needed. Use one row per model. The first filled cell is the cover. The gallery is shared across tabs, specifications, and conditions. Matching ignores letter case and leading or trailing spaces.
-3. Run **Dry Run** to validate the rows and check Drive file access, then **Sync Products** to publish. Automatic sync checks the same rows and Drive versions, so replacing a link or updating a Drive file also works on the next scheduled check. Verify that the live scheduler returns HTTP 200 and that the product page shows the hosted cover.
-
-Clearing every link in a model's row or deleting the row restores each listing's admin photos or the storefront placeholder. If the tab cannot be read or a configured file fails to import, the last published gallery stays visible. The sync report lists the affected rows and columns. The next check retries the import.
+Use **Admin → Google Sheet Sync → Dry Run** to check workbook access and **Sync Products** to publish. The automatic inventory sync also applies photo-only changes. The existing inventory workbook must pass its normal sync validation.
 
 ## Instant help assistant (optional Gemini)
 
@@ -414,7 +398,7 @@ The inventory tabs in the connected Google Sheet support three optional columns:
 | Promo Start | Optional `YYYY-MM-DD HH:mm` in Myanmar time (UTC+06:30). Blank starts immediately after sync. |
 | Promo End | Optional `YYYY-MM-DD HH:mm` in Myanmar time. The offer stops at this exact instant; blank means no expiry. |
 
-In the current workbook these columns are **AJ:AL on New & Clearance Laptops** and **AZ:BB on Accessories and PC Components**, with headers on row 6. The List tab contains category lookup values, not products. Keep the regular price unchanged. For example, regular price `2000000` and promo price `1500000` show **−25% MMK 1,500,000**, with **MMK 2,000,000** crossed out underneath. No promotions are activated by adding blank columns.
+In the current workbook these columns are **AJ:AL on Laptops** and **AZ:BB on Accessories and PC Parts**, with headers on row 6. The List tab contains category lookup values, not products. Keep the regular price unchanged. For example, regular price `2000000` and promo price `1500000` show **−25% MMK 1,500,000**, with **MMK 2,000,000** crossed out underneath. No promotions are activated by adding blank columns.
 
 Use Admin → Sync Products (or the existing automatic sync) after editing the sheet. Scheduled dates are stored with the product and evaluated when pricing is requested, so expiry does not depend on another sheet sync. Product detail quotes refresh every 30 seconds while open; checkout always recalculates and asks the shopper to review a changed total. All date inputs, including native Sheets date cells, are interpreted as Myanmar wall-clock time regardless of the workbook timezone. Use explicit dates rather than timezone-dependent `NOW()` formulas.
 

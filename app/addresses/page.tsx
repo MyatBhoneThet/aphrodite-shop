@@ -69,7 +69,7 @@ export default function AddressesPage() {
       address_line1: address.address_line1, address_line2: address.address_line2 ?? "",
       township: address.township, postal_code: address.postal_code ?? "", is_default: address.is_default,
     });
-    setPin({ latitude: address.latitude, longitude: address.longitude, accuracy_m: address.accuracy_m, captured_at: new Date().toISOString() });
+    setPin(address.latitude === null || address.longitude === null ? null : { latitude: address.latitude, longitude: address.longitude, accuracy_m: address.accuracy_m, captured_at: new Date().toISOString() });
     setEditorKey((value) => value + 1);
     setMessage("");
     setError("");
@@ -80,7 +80,12 @@ export default function AddressesPage() {
     setResolving(true);
     setMessage("");
     try {
-      const response = await fetch(`/api/geocode/reverse?lat=${encodeURIComponent(pinValue.latitude)}&lng=${encodeURIComponent(pinValue.longitude)}`, { headers: authHeaders(), cache: "no-store" });
+      const response = await fetch("/api/geocode/reverse", {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ latitude: pinValue.latitude, longitude: pinValue.longitude }),
+        cache: "no-store",
+      });
       const data = await response.json().catch(() => null) as { address?: { address_line2?: string | null; township?: string | null; postal_code?: string | null }; error?: string } | null;
       if (!response.ok) throw new Error(data?.error ?? "Could not find an address for that pin.");
       if (data?.address) setDraft((current) => ({
@@ -110,13 +115,12 @@ export default function AddressesPage() {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!pin) { setError("Place and confirm the delivery pin."); return; }
     setSaving(true); setError(""); setMessage("");
     try {
       const response = await fetch(editingId ? `/api/addresses/${editingId}` : "/api/addresses", {
         method: editingId ? "PATCH" : "POST",
         headers: { ...authHeaders(), "Content-Type": "application/json" },
-        body: JSON.stringify({ ...draft, address_line2: draft.address_line2 || null, postal_code: draft.postal_code || null, latitude: pin.latitude, longitude: pin.longitude, accuracy_m: pin.accuracy_m }),
+        body: JSON.stringify({ ...draft, address_line2: draft.address_line2 || null, postal_code: draft.postal_code || null, latitude: pin?.latitude ?? null, longitude: pin?.longitude ?? null, accuracy_m: pin?.accuracy_m ?? null }),
       });
       const data = await response.json().catch(() => null) as { error?: string } | null;
       if (!response.ok) throw new Error(data?.error ?? "Unable to save this address.");
@@ -170,9 +174,9 @@ export default function AddressesPage() {
             <label className="block text-sm font-semibold">Phone<input required type="tel" value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2.5 font-normal sm:px-4 sm:py-3" /></label>
           </div>
           <label className="block text-sm font-semibold">House number / building details<input required value={draft.address_line1} onChange={(event) => setDraft({ ...draft, address_line1: event.target.value })} placeholder="House, building, floor, or room" className="mt-1 w-full rounded-xl border px-3 py-2.5 font-normal sm:px-4 sm:py-3" /></label>
-          <label className="block text-sm font-semibold">Street / ward / landmark<input value={draft.address_line2} onChange={(event) => setDraft({ ...draft, address_line2: event.target.value })} placeholder="Filled from your pin; you can edit it" className="mt-1 w-full rounded-xl border px-3 py-2.5 font-normal sm:px-4 sm:py-3" /></label>
+          <label className="block text-sm font-semibold">Street / ward / landmark<input value={draft.address_line2} onChange={(event) => setDraft({ ...draft, address_line2: event.target.value })} placeholder="Street or nearby landmark" className="mt-1 w-full rounded-xl border px-3 py-2.5 font-normal sm:px-4 sm:py-3" /></label>
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-4"><label className="block text-sm font-semibold">Yangon township<select required value={draft.township} onChange={(event) => setDraft({ ...draft, township: event.target.value })} className="mt-1 w-full rounded-xl border bg-white px-3 py-2.5 font-normal sm:px-4 sm:py-3"><option value="">Select township</option>{YANGON_TOWNSHIPS.map((township) => <option key={township}>{township}</option>)}</select></label><label className="block text-sm font-semibold">Postal code (optional)<input value={draft.postal_code} onChange={(event) => setDraft({ ...draft, postal_code: event.target.value })} className="mt-1 w-full rounded-xl border px-3 py-2.5 font-normal sm:px-4 sm:py-3" /></label></div>
-          <DeliveryPinPicker key={editorKey} value={pin} onChange={handlePin} onPinPlaced={resolvePinAddress} addressLookupStatus={resolving ? "Finding the street and township from your pin…" : message} showDeliveryEstimate />
+          <DeliveryPinPicker key={editorKey} value={pin} onChange={handlePin} onPinPlaced={resolvePinAddress} addressLookupStatus={resolving ? "Finding the street and township from your pin…" : message} showDeliveryEstimate addressBook />
           {resolving && <p className="text-sm text-blue-700">Finding the street and township from your pin…</p>}
           {addresses.length > 0 && <label className="flex items-center gap-3 text-sm font-semibold"><input type="checkbox" checked={draft.is_default} onChange={(event) => setDraft({ ...draft, is_default: event.target.checked })} className="h-4 w-4 accent-red-600" />Use as my default address</label>}
           <button disabled={saving || resolving} className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-sm font-bold text-white disabled:bg-zinc-400 sm:rounded-full sm:px-5 sm:py-3 sm:text-base">{saving ? "Saving…" : editingId ? "Update address" : "Save address"}</button>

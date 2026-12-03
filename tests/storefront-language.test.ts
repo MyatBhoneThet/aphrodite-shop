@@ -7,7 +7,6 @@ import { EMPTY_PRODUCT_FILTERS } from "../app/lib/product-filters";
 import ProductFilters from "../app/components/ProductFilters";
 import PcBuilderPage from "../app/pc-builder/page";
 import ProductCard from "../app/components/ProductCard";
-import ProductSection from "../app/components/ProductSection";
 import type { Product } from "../app/data/products";
 import CategoryGrid from "../app/components/CategoryGrid";
 
@@ -50,7 +49,6 @@ describe("storefront language rendering", () => {
     expect(html).not.toContain("Minimum price (MMK)");
     expect(html).toContain("Dell");
     const grid = renderToStaticMarkup(React.createElement(CategoryGrid, { language: "my" }));
-    expect(grid).toContain("လက်ပ်တော့များ");
     expect(grid).toContain("ကွန်ပျူတာ ဆင်ရန်");
     expect(grid).not.toContain("Build a PC");
   });
@@ -73,41 +71,6 @@ describe("storefront language rendering", () => {
     }
   });
 
-  it("renders one laptop card with a direct link for each screen size", () => {
-    locale.value = "en";
-    const first: Product = {
-      id: 14, name: "MacBook Air", type: "laptop", category: "Laptop", brand: "Apple",
-      price: 1000000, image: "/products/macbook.png", stock: "In Stock",
-      specs: { display: "14-inch FHD" }, fullSpecs: {},
-    };
-    const second = { ...first, id: 16, price: 1100000, specs: { display: "16-inch FHD" } };
-    const html = renderToStaticMarkup(React.createElement(ProductSection, {
-      products: [first, second], title: "Laptops", userRole: "normal",
-    }));
-    expect(html.match(/<article\b/g)).toHaveLength(1);
-    expect(html).toMatch(/href="\/products\/14"[^>]*><span[^>]*>14-inch<\/span><\/a>/);
-    expect(html).toMatch(/href="\/products\/16"[^>]*><span[^>]*>16-inch<\/span><\/a>/);
-  });
-
-  it("limits product cards to three quick version links and links to the full list", () => {
-    locale.value = "en";
-    const base: Product = {
-      id: 12, name: "Example Laptop", type: "laptop", category: "Laptop", brand: "Example",
-      price: 1000000, image: "/products/laptop.png", stock: "In Stock", specs: {}, fullSpecs: {},
-    };
-    const products = [12, 13, 14, 15, 16].map(size => ({
-      ...base, id: size, specs: { display: `${size}-inch FHD` },
-    }));
-    const html = renderToStaticMarkup(React.createElement(ProductSection, {
-      products, title: "Laptops", userRole: "normal",
-    }));
-    expect(html).toContain("All versions (5)");
-    expect(html).toContain('href="/products/12#product-versions"');
-    expect(html).toContain('href="/products/14"');
-    expect(html).not.toContain('href="/products/15"');
-    expect(html).not.toContain('href="/products/16"');
-  });
-
   it("still renders English after switching back", () => {
     locale.value = "en";
     const html = renderToStaticMarkup(React.createElement(ProductFilters, {
@@ -115,13 +78,6 @@ describe("storefront language rendering", () => {
       resultCount: 1, onChange: () => {},
     }));
     expect(html).toContain("1 result");
-    expect(html).toContain('<option value="laptop">Laptops</option>');
-    expect(html).toContain('<option value="pc_part">PC Components</option>');
-    const grid = renderToStaticMarkup(React.createElement(CategoryGrid, { language: "en" }));
-    expect(grid).toContain('href="/catalog/laptops"');
-    expect(grid).toContain("Laptops");
-    expect(grid).toContain('href="/catalog/pc-parts"');
-    expect(grid).toContain("PC Components");
     expect(html).not.toContain("1 results");
     expect(html).toContain("Minimum price (MMK)");
   });

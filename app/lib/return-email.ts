@@ -127,7 +127,7 @@ export function returnStatusEmailContent(
   const details = [
     ["Order", `#${shortCode(request.order_id)}`],
     ["Item", `${product} × ${request.quantity}`],
-    ...assignedSerials(request.order_items?.allocated_units).map(unit => ["Assigned laptop", serialDescription(unit)]),
+    ...assignedSerials(request.order_items?.allocated_units).map(unit => ["Assigned item", serialDescription(unit)]),
     ["Resolution", label(request.resolution_granted ?? request.preferred_resolution)],
     ["Refund amount", formatMoney(request.refund_amount)],
     ["Expected refund", formatDate(request.expected_refund_at)],

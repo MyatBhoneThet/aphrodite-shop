@@ -1,5 +1,3 @@
-import { CATALOG_SECTION_DETAILS } from "../lib/catalog";
-
 export type HomeAdTheme = "crimson" | "midnight" | "violet";
 
 export type HomeAd = {
@@ -143,12 +141,12 @@ export const homeAds: HomeAd[] = [
     eyebrowMy: "APHRODITE MYANMAR",
     title: "Technology selected for you.",
     titleMy: "သင့်အတွက် အကောင်းဆုံး နည်းပညာ",
-    description: "Laptops, PC components and accessories for work, study and play.",
-    descriptionMy: "အလုပ်၊ ပညာရေးနှင့် ဖျော်ဖြေရေးအတွက် Laptop၊ PC Components နှင့် Accessories များ",
+    description: "Laptops, PC parts and accessories for work, study and play.",
+    descriptionMy: "အလုပ်၊ ပညာရေးနှင့် ဖျော်ဖြေရေးအတွက် Laptop၊ PC Parts နှင့် Accessories များ",
     href: "/catalog/laptops",
     button: "Explore now",
     buttonMy: "အခုပဲ လေ့လာကြည့်ပါ",
-    highlights: [CATALOG_SECTION_DETAILS.Laptops.title, CATALOG_SECTION_DETAILS["PC Parts"].title, "Accessories"],
+    highlights: ["Laptop", "PC Parts", "Accessories"],
     theme: "crimson",
     backgroundImage: "/ads/aphrodite-myanmar-tech.png",
   },

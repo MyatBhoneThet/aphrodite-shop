@@ -1,11 +1,8 @@
-import { CATALOG_SECTION_DETAILS } from "../lib/catalog";
-import { translateStorefrontText } from "../lib/storefront-translations";
-
 const categories = [
-  { ...CATALOG_SECTION_DETAILS.Laptops, detail: "Work anywhere. Play everywhere.", detailMy: "အလုပ်နှင့် ဂိမ်းအတွက်", kind: "laptop" },
-  { ...CATALOG_SECTION_DETAILS.Accessories, detail: "Small upgrades. Big difference.", detailMy: "သင့်စက်အတွက် ဖြည့်စွက်ပစ္စည်းများ", kind: "keyboard" },
-  { ...CATALOG_SECTION_DETAILS["PC Parts"], detail: "Power your next upgrade.", detailMy: "သင့်ကွန်ပျူတာကို အဆင့်မြှင့်ရန်", kind: "chip" },
-  { title: "Build a PC", detail: "Your budget. Your perfect build.", detailMy: "သင့်ဘတ်ဂျက်နှင့် ကိုက်ညီသော PC", href: "/pc-builder", kind: "tower" },
+  { en: "Laptops", my: "လက်ပ်တော့များ", detail: "Work anywhere. Play everywhere.", detailMy: "အလုပ်နှင့် ဂိမ်းအတွက်", href: "/catalog/laptops", kind: "laptop" },
+  { en: "Accessories", my: "ဆက်စပ်ပစ္စည်းများ", detail: "Small upgrades. Big difference.", detailMy: "သင့်စက်အတွက် ဖြည့်စွက်ပစ္စည်းများ", href: "/catalog/accessories", kind: "keyboard" },
+  { en: "PC Parts", my: "ကွန်ပျူတာ အစိတ်အပိုင်းများ", detail: "Power your next upgrade.", detailMy: "သင့်ကွန်ပျူတာကို အဆင့်မြှင့်ရန်", href: "/catalog/pc-parts", kind: "chip" },
+  { en: "Build a PC", my: "ကွန်ပျူတာ ဆင်ရန်", detail: "Your budget. Your perfect build.", detailMy: "သင့်ဘတ်ဂျက်နှင့် ကိုက်ညီသော PC", href: "/pc-builder", kind: "tower" },
 ];
 
 /** Lightweight vector illustrations stay crisp without loading product photos. */
@@ -57,10 +54,10 @@ export default function CategoryGrid({ language }: { language: "en" | "my" }) {
       <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         {categories.map((category, index) => {
           const dark = category.kind === "tower";
-          return <a key={category.href} href={category.href} className={`group relative flex flex-col overflow-hidden rounded-xl border p-3 transition duration-200 hover:-translate-y-1 focus-visible:outline-red-600 motion-reduce:transform-none sm:rounded-2xl sm:p-5 ${dark ? "border-zinc-900 bg-zinc-950 text-white hover:border-red-500" : "border-zinc-200 bg-zinc-50 text-zinc-900 hover:border-red-300 hover:bg-white hover:shadow-lg"}`}>
+          return <a key={category.en} href={category.href} className={`group relative flex flex-col overflow-hidden rounded-xl border p-3 transition duration-200 hover:-translate-y-1 focus-visible:outline-red-600 motion-reduce:transform-none sm:rounded-2xl sm:p-5 ${dark ? "border-zinc-900 bg-zinc-950 text-white hover:border-red-500" : "border-zinc-200 bg-zinc-50 text-zinc-900 hover:border-red-300 hover:bg-white hover:shadow-lg"}`}>
             <div className="flex items-center justify-between"><span className={`text-[9px] font-bold tracking-[0.16em] sm:text-[10px] ${dark ? "text-zinc-500" : "text-zinc-400"}`}>0{index + 1}</span><span className={`flex h-6 w-6 items-center justify-center rounded-full border text-xs transition group-hover:border-red-600 group-hover:bg-red-600 group-hover:text-white sm:h-8 sm:w-8 sm:text-base ${dark ? "border-zinc-700" : "border-zinc-200 bg-white"}`} aria-hidden="true">↗</span></div>
             <div className="my-1.5 h-20 transition duration-300 group-hover:scale-105 motion-reduce:transform-none sm:my-2 sm:h-36"><HardwareIllustration kind={category.kind} /></div>
-            <h3 className="text-sm font-bold sm:text-xl">{translateStorefrontText(language, category.title)}</h3>
+            <h3 className="text-sm font-bold sm:text-xl">{english ? category.en : category.my}</h3>
             <p className={`mt-1 text-[10px] leading-snug sm:mt-2 sm:text-sm sm:leading-relaxed ${dark ? "text-zinc-400" : "text-zinc-500"}`}>{english ? category.detail : category.detailMy}</p>
           </a>;
         })}

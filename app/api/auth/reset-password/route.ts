@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { updateUserPassword, verifyRecoveryToken } from "@/app/lib/supabase";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { readJsonBody } from "@/app/lib/request";
+import { handleRouteError } from "@/app/lib/errors";
+import { rejectCompromisedPassword } from "@/app/lib/password-safety";
 import { firstIssueMessage, passwordResetSchema } from "@/app/lib/validation";
 
 /**
@@ -15,15 +17,23 @@ import { firstIssueMessage, passwordResetSchema } from "@/app/lib/validation";
  * the new password works.
  */
 export async function POST(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "reset-password");
+  const allowed = await checkSharedRateLimit(request, "reset-password");
 
-  if (!rateLimit.allowed) {
+  if (!allowed) {
     return NextResponse.json(
       { error: "Too many attempts. Please try again later." },
       { status: 429 }
     );
   }
 
+  try {
+    return await resetPassword(request);
+  } catch (error) {
+    return handleRouteError("auth.reset-password", error);
+  }
+}
+
+async function resetPassword(request: NextRequest) {
   const parsed = passwordResetSchema.safeParse(await readJsonBody(request));
 
   if (!parsed.success) {
@@ -33,6 +43,8 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Check before redeeming the single-use link so it can be retried.
+  await rejectCompromisedPassword(parsed.data.password);
   let accessToken: string;
 
   try {

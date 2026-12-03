@@ -10,8 +10,6 @@ export const dynamic = "force-dynamic";
 const PAGES: { path: string; priority: number; changeFrequency: "daily" | "weekly" | "monthly" }[] = [
   { path: "", priority: 1, changeFrequency: "daily" },
   { path: "/catalog/laptops", priority: 0.9, changeFrequency: "daily" },
-  { path: "/catalog/laptops/used", priority: 0.8, changeFrequency: "daily" },
-  { path: "/catalog/laptops/new-clearance", priority: 0.8, changeFrequency: "daily" },
   { path: "/catalog/accessories", priority: 0.9, changeFrequency: "daily" },
   { path: "/catalog/pc-parts", priority: 0.9, changeFrequency: "daily" },
   { path: "/find-my-laptop", priority: 0.7, changeFrequency: "monthly" },

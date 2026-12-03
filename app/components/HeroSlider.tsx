@@ -113,6 +113,7 @@ export default function HeroSlider({ language }: { language: "en" | "my" }) {
 
         <div className="relative grid">
         {slides.map((ad, position) => {
+          if (position !== index && position !== prev) return null;
           const active = ad;
           const title = text(ad.title, ad.titleMy);
           const theme = themes[ad.theme];
@@ -127,7 +128,7 @@ export default function HeroSlider({ language }: { language: "en" | "my" }) {
             : ad.image;
           const imageAlt = language === "my" && ad.imageMy ? ad.imageAltMy ?? ad.imageAlt ?? title : ad.imageAlt ?? title;
           return <div key={ad.id} inert={position !== index} aria-hidden={position !== index}
-            className={position === index ? `relative z-10 col-start-1 row-start-1 visible ${prev >= 0 ? `ad-in-${way}` : ""}` : position === prev ? `absolute inset-0 ad-out-${way}` : "invisible absolute inset-0"}
+            className={position === index ? `relative z-10 col-start-1 row-start-1 visible ${prev >= 0 ? `ad-in-${way}` : ""}` : `absolute inset-0 ad-out-${way}`}
             role="group" aria-roledescription="slide" aria-label={`${position + 1} of ${count}: ${title}`}>
 
           {image && !failedImages.includes(image) ? (
@@ -137,7 +138,7 @@ export default function HeroSlider({ language }: { language: "en" | "my" }) {
             >
               {/* A 1800 × 600 banner fills this fixed 3:1 frame without cropping. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={image} alt={imageAlt} className="absolute inset-0 h-full w-full object-contain" onError={() => failed(image)} />
+              <img src={image} alt={imageAlt} fetchPriority={position === index ? "high" : "auto"} decoding="async" className="absolute inset-0 h-full w-full object-contain" onError={() => failed(image)} />
             </Link>
           ) : (
             <div className="relative aspect-[3/1] w-full overflow-hidden">

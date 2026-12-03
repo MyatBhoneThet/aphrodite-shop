@@ -19,7 +19,7 @@ import {
 const ACTIVITY_PAGE = 30;
 
 export async function listActivity(user: CurrentUser, categoryId: string | null, offsetParam: string | null) {
-  requireAdmin(user);
+  requireBackoffice(user, "activity");
   const category = categoryId ? categoryById(categoryId) : null;
   if (categoryId && !category) throw badRequest("Choose a valid category.");
   const offset = Number(offsetParam ?? 0);
@@ -28,7 +28,8 @@ export async function listActivity(user: CurrentUser, categoryId: string | null,
   const rows = await selectActivityLog({ limit: ACTIVITY_PAGE + 1, offset, prefixes: category?.prefixes });
   return {
     categories: AUDIT_CATEGORIES.map(({ id, label }) => ({ id, label })),
-    entries: rows.slice(0, ACTIVITY_PAGE),
+    entries: rows.slice(0, ACTIVITY_PAGE).map(entry => user.role === "staff"
+      ? { ...entry, previous_data: null, new_data: null } : entry),
     hasMore: rows.length > ACTIVITY_PAGE,
     nextOffset: offset + ACTIVITY_PAGE,
   };
@@ -38,7 +39,7 @@ const CUSTOMER_PAGE = 25;
 const countsAsSale = (status: string) => status !== "cancelled" && status !== "returned";
 
 export async function listCustomers(user: CurrentUser, search: string | null, offsetParam: string | null) {
-  requireAdmin(user);
+  requireBackoffice(user, "customers");
   const offset = Number(offsetParam ?? 0);
   if (!Number.isInteger(offset) || offset < 0) throw badRequest("Invalid page.");
   const { rows, total } = await selectCustomersPage(search ?? "", CUSTOMER_PAGE, offset);
@@ -61,13 +62,13 @@ function notesUnavailable(error: unknown) {
 }
 
 export async function getCustomerDetail(user: CurrentUser, id: string) {
-  requireAdmin(user);
+  requireBackoffice(user, "customers");
   if (!z.string().uuid().safeParse(id).success) throw notFound("Customer not found.");
   const profile = await selectCustomerProfile(id);
   if (!profile) throw notFound("Customer not found.");
   const [orders, notes] = await Promise.all([
     selectOrdersOfCustomer(id),
-    selectCustomerNotes(id).catch((error) => {
+    user.role === "staff" ? Promise.resolve(null) : selectCustomerNotes(id).catch((error) => {
       if (notesUnavailable(error)) return null;
       throw error;
     }),
@@ -111,7 +112,7 @@ export async function addCustomerNote(user: CurrentUser, customerId: string, inp
 
 /** Orders placed after `since` (an ISO time), for the "new order" alert. Staff may poll it. */
 export async function getNewOrders(user: CurrentUser, since: string | null) {
-  requireBackoffice(user);
+  requireBackoffice(user, "orders");
   const time = since ? Date.parse(since) : NaN;
   if (Number.isNaN(time)) throw badRequest("Send the time of the last check.");
   const rows = await selectOrdersSince(new Date(time).toISOString());

@@ -6,7 +6,7 @@ export default function AssignedSerials({ units, className = "mt-2 space-y-1 tex
 }) {
   const assigned = assignedSerials(units);
   if (!assigned.length) return null;
-  return <ul aria-label="Assigned laptop codes and serial numbers" className={className}>
+  return <ul aria-label="Assigned product codes and serial numbers" className={className}>
     {assigned.map(unit => <li key={`${unit.code}:${unit.serialNumber}`} className="break-words">{serialDescription(unit)}</li>)}
   </ul>;
 }

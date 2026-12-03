@@ -66,7 +66,6 @@ describe("promotion pricing", () => {
 
 function workbook(): ProductionSheetsValues {
   return {
-    "Used Laptops": [["Code", "SN", "Model No", "Warranty", "Brand", "Model", "Specs ( Details )", "Closing Stock Qty", "Retail Price (MMK)"]],
     Laptops: [["Pur No", "Brand", "Model No", "Model", "Specs Detail", "Warranty", "Qty", "Retail Price MMK", ...headers], ["1", "HP", "m", "HP Laptop", "16 GB RAM", "", 1, 2000000, 1500000]],
     Accessories: [["Pur no", "Category", "Brand", "Model No", "Model", "Specs", "Warranty", "ClosingQty", "Retail Price MMK", ...headers], ["2", "Mouse", "HP", "m", "Mouse", "Wireless", "", 1, 20000, 15000]],
     "PC Parts": [["Pur no", "Category", "Brand", "Description", "ClosingQty", "Retail Price MMK", ...headers], ["3", "SSD", "HP", "SSD", 1, 200000, 150000]],

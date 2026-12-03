@@ -169,8 +169,8 @@ export default function CustomizePcBuildPage() {
     async function loadProducts() {
       try {
         const loaded: Product[] = [];
-        for (let offset = 0; offset < 500; offset += 100) {
-          const response = await fetch(`/api/products?limit=100&offset=${offset}`, {
+        for (let offset = 0; offset < 10000; offset += 100) {
+          const response = await fetch(`/api/products?sourceSheet=PC%20Parts&limit=100&offset=${offset}`, {
             cache: "no-store",
           });
           const data = (await response.json().catch(() => null)) as

@@ -90,13 +90,14 @@ export default function ProductSection({
         <p className="text-center text-zinc-500">{t("section.noProducts")}</p>
       ) : (
         <div key={animationKey} className="filter-products-enter grid grid-cols-2 gap-3 sm:gap-6 lg:grid-cols-4">
-          {visibleGroups.map(({ product, model, options }) => (
+          {visibleGroups.map(({ product, model, options, gradePrices }) => (
             <ProductCard
               key={product.id}
               product={product}
               userRole={userRole}
               model={model}
               options={options}
+              gradePrices={gradePrices}
               deliveryEstimate={deliveryEstimate}
             />
           ))}

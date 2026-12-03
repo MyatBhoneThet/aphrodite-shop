@@ -200,7 +200,7 @@ function parseCpuScore(product: Product) {
   // Apple silicon only when there is Apple context -- "M2" also appears in
   // "M.2 SSD" style strings on non-Apple machines.
   if (/\bapple\b|\bmacbook\b|\bmac\b/.test(text)) {
-    const generation = text.match(/\bm([1-4])\b/);
+    const generation = text.match(/\bm([1-9])\b/);
     if (generation) {
       const base = 66 + (Number(generation[1]) - 1) * 7;
       if (/\bultra\b/.test(text)) return Math.min(base + 16, 100);
@@ -213,10 +213,12 @@ function parseCpuScore(product: Product) {
   if (/\bultra\s*9\b/.test(text)) return 88;
   if (/\bultra\s*7\b/.test(text)) return 80;
   if (/\bultra\s*5\b/.test(text)) return 70;
-  if (/\bi9\b|\bryzen\s*9\b/.test(text)) return 86;
-  if (/\bi7\b|\bryzen\s*7\b/.test(text)) return 76;
-  if (/\bi5\b|\bryzen\s*5\b/.test(text)) return 63;
-  if (/\bi3\b|\bryzen\s*3\b/.test(text)) return 47;
+  if (/\bi9\b|\bcore\s*9\b|\bryzen\s*(?:ai\s*)?9\b/.test(text)) return 86;
+  if (/\bi7\b|\bcore\s*7\b|\bryzen\s*(?:ai\s*)?7\b/.test(text)) return 76;
+  if (/\bi5\b|\bcore\s*5\b|\bryzen\s*(?:ai\s*)?5\b/.test(text)) return 63;
+  if (/\bi3\b|\bcore\s*3\b|\bryzen\s*3\b/.test(text)) return 47;
+  if (/\bsnapdragon\s*x\s*elite\b/.test(text)) return 70;
+  if (/\bsnapdragon\s*x\s*(plus|\d)\b/.test(text)) return 63;
   if (/\bceleron\b|\bpentium\b|\bathlon\b|\batom\b/.test(text)) return 25;
   return null;
 }
@@ -242,10 +244,11 @@ function parseGpuScore(product: Product) {
   }
 
   if (/\biris\s*xe\b/.test(text)) return 38;
+  if (/\bintegrated\b|\bintel\s*arc\s*graphics\b/.test(text)) return 35;
   if (/\bradeon\s*graphics\b|\bvega\b/.test(text)) return 35;
   if (/\buhd\s*graphics\b|\bhd\s*graphics\b/.test(text)) return 28;
   if (/\bapple\b|\bmacbook\b/.test(text)) {
-    const generation = text.match(/\bm([1-4])\b/);
+    const generation = text.match(/\bm([1-9])\b/);
     if (generation) return 55 + (Number(generation[1]) - 1) * 5;
   }
   return null;

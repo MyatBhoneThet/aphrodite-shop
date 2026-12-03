@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
-import { CATALOG_SECTION_DETAILS } from "../lib/catalog";
 import { useLanguage } from "../lib/language";
 
 type Props =
@@ -10,8 +9,10 @@ type Props =
   | { kind: "error"; digest?: string; onRetry?: () => void };
 
 const SHORTCUTS = [
-  ...Object.values(CATALOG_SECTION_DETAILS),
-  { href: "/track", title: "Track my order" },
+  { href: "/catalog/laptops", label: "Laptops" },
+  { href: "/catalog/accessories", label: "Accessories" },
+  { href: "/catalog/pc-parts", label: "PC Parts" },
+  { href: "/track", label: "Track my order" },
 ];
 
 /**
@@ -71,7 +72,7 @@ export default function StatusScreen(props: Props) {
               href={link.href}
               className="inline-flex min-h-11 items-center rounded-full border border-zinc-200 px-4 py-2 text-sm font-semibold text-zinc-700 hover:border-red-300 hover:text-red-600"
             >
-              {text(link.title)}
+              {text(link.label)}
             </Link>
           ))}
         </div>

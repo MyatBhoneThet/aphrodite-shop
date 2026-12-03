@@ -109,9 +109,9 @@ export function useNewOrderAlerts(enabled: boolean) {
 
   useEffect(() => {
     if (!baseTitle.current) baseTitle.current = document.title;
-    document.title = count > 0 ? `(${count}${capped ? "+" : ""}) New orders · ${baseTitle.current}` : baseTitle.current;
+    document.title = enabled && count > 0 ? `(${count}${capped ? "+" : ""}) New orders · ${baseTitle.current}` : baseTitle.current;
     return () => { document.title = baseTitle.current; };
-  }, [count, capped]);
+  }, [enabled, count, capped]);
 
   /** Call when the admin opens the Orders panel or dismisses the banner. */
   const markSeen = useCallback(() => {

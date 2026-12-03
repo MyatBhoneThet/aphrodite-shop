@@ -30,7 +30,6 @@ const DELL_512 = "• Intel Core i7 11th Gen • 16 GB RAM • 512 GB SSD";
 /** Header on the first line, so array index + 1 is the sheet row number. */
 function workbook(dellRow4Spec = DELL_512): ProductionSheetsValues {
   return {
-    "Used Laptops": [["Code", "SN", "Model No", "Warranty", "Brand", "Model", "Specs ( Details )", "Closing Stock Qty", "Retail Price (MMK)"]],
     Laptops: [
       ["Pur No.", "Warranty", "Brand", "Model No", "Model", "Specs (Detail)", "Qty", "Retail Price MMK"],
       ["JU21", "", "Dell", "", "Dell Latitude 3420", DELL_256, 1, 2000],
@@ -150,7 +149,7 @@ describe("products with the same model but different specs", () => {
     const { warnings, specVariants } = parseProductionSheets(workbook());
     expect(specVariants).toHaveLength(2);
     expect(
-      warnings.find((warning) => warning.startsWith("Dell Latitude 3420 (New & Clearance Laptops) has 2 versions"))
+      warnings.find((warning) => warning.startsWith("Dell Latitude 3420 (Laptops) has 2 versions"))
     ).toContain("256 GB SSD = 4 in stock (rows 2, 3, 5); 512 GB SSD = 1 in stock (rows 4)");
   });
 });
@@ -173,14 +172,14 @@ describe("selling one version", () => {
         if (url.startsWith("https://oauth2.googleapis.com/token")) {
           return Response.json({ access_token: "token" });
         }
+        if (url.includes("fields=sheets.properties")) {
+          return Response.json({ sheets: Object.keys(values).map(sheet => ({ properties: { title: sheet === "Laptops" ? "New & Clearance Laptops" : sheet } })) });
+        }
         if (url.includes("values:batchGet")) {
           return Response.json({
-            valueRanges: [
-              { range: "'New & Clearance Laptops'!A1:Z100", values: values.Laptops },
-              { range: "'Used Laptop'!A1:Z99", values: values["Used Laptops"] },
-              { range: "Accessories!A1:Z100", values: values.Accessories },
-              { range: "'PC Components'!A1:Z100", values: values["PC Parts"] },
-            ],
+            valueRanges: (Object.keys(values) as (keyof ProductionSheetsValues)[]).map(
+              (sheet) => ({ range: `'${sheet === "Laptops" ? "New & Clearance Laptops" : sheet}'!A1:Z100`, values: values[sheet] })
+            ),
           });
         }
         if (url.includes("values:batchUpdate")) {
@@ -204,38 +203,6 @@ describe("selling one version", () => {
 });
 
 describe("syncing a new version to the website", () => {
-  it("restores photos from an earlier laptop pool when the specs change", async () => {
-    const sourceKey = "production:laptops:pool:revised";
-    const unit = { key: "production:laptops:unit:same", code: "TEST-1", serialNumber: "TEST-SN", row: 12, quantity: 1 };
-    const photo = "/products/original-macbook.png";
-    const gallery = [{ url: photo, label: "Front" }];
-    const posted: Record<string, unknown>[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        posted.push(...JSON.parse(String(init.body)));
-        return Response.json([]);
-      }
-      const params = new URL(String(input)).searchParams;
-      if (params.get("select")?.includes("sheet_units")) {
-        return Response.json([
-          { id: 8, image: "/products/unrelated.png", sheet_units: [{ ...unit, key: "different-unit" }] },
-          { id: 7, image: photo, full_specs: { gallery, galleryManagedBy: "admin" }, sheet_units: [unit] },
-        ]);
-      }
-      return Response.json([{ source_key: sourceKey, image: "/products/production-placeholder.svg", stock_quantity: 1, sheet_stock_quantity: 1, full_specs: {} }]);
-    }));
-
-    await upsertProductionProducts([{
-      sourceKey, sourceSheet: "Laptops", name: "MacBook Air", stockQuantity: 1,
-      specs: { display: "16-inch" }, fullSpecs: { display: "16-inch" }, sheetUnits: [unit],
-    }]);
-
-    expect(posted).toMatchObject([{
-      source_key: sourceKey, image: photo, stock_quantity: 1, sheet_units: [unit],
-      full_specs: { display: "16-inch", gallery, galleryManagedBy: "admin" },
-    }]);
-  });
-
   it("starts with its model's photos but keeps its own stock", async () => {
     const photo = "https://project.supabase.co/storage/v1/object/public/product-photos/laptops/dell-3420-front.png";
     const dell = laptops(workbook()).filter((product) => product.name.startsWith("Dell"));

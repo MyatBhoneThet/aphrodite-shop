@@ -22,7 +22,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   let uploadedPath: string | null = null;
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "ads");
     const { id } = await context.params;
     const existing = (await selectHomepageAds(true)).find((ad) => ad.id === id);
     if (!existing) throw notFound("Advertisement not found.");
@@ -49,7 +49,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "ads");
     const { id } = await context.params;
     const existing = (await selectHomepageAds(true)).find((ad) => ad.id === id);
     if (!existing) throw notFound("Advertisement not found.");

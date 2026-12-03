@@ -9,8 +9,6 @@ create table if not exists public.profiles (
   -- customer application flow): not_applied -> approved <-> suspended.
   wholesale_status text not null default 'not_applied'
     check (wholesale_status in ('not_applied', 'approved', 'suspended')),
-  b2b_status text not null default 'not_applied'
-    check (b2b_status in ('not_applied', 'approved', 'suspended')),
   -- price_list_id is added after price_lists exists (see below).
   phone text,
   created_at timestamptz not null default now(),
@@ -174,12 +172,6 @@ create table if not exists public.product_price_tiers (
     or effective_to > effective_from
   )
 );
-
-insert into public.price_lists (name, description, is_active)
-values
-  ('Sheet Wholesale (MMK)', 'Workbook-managed wholesale prices from the Wholesale & SI column.', true),
-  ('Sheet B2B (MMK)', 'Workbook-managed B2B account prices from the B2B Price Update column.', true)
-on conflict (name) do nothing;
 
 create index if not exists product_price_tiers_product_idx
   on public.product_price_tiers (product_id, price_list_id);
@@ -516,8 +508,9 @@ using (
 
 drop policy if exists "Users create own order items" on public.order_items;
 
--- Confidential price data: admins manage everything; approved wholesale and
--- B2B customers see only their own eligible, assigned list and its tiers.
+-- Confidential price data: admins manage everything; an approved wholesale
+-- customer reads only their own assigned price list and its tiers. Anonymous
+-- and ordinary customers see nothing.
 drop policy if exists "Admins manage price lists" on public.price_lists;
 create policy "Admins manage price lists"
 on public.price_lists for all
@@ -533,11 +526,8 @@ using (
   exists (
     select 1 from public.profiles
     where profiles.id = auth.uid()
+      and profiles.wholesale_status = 'approved'
       and profiles.price_list_id = price_lists.id
-      and (
-        (profiles.role = 'wholesale' and profiles.wholesale_status = 'approved')
-        or (profiles.role = 'normal' and profiles.b2b_status = 'approved' and price_lists.name = 'Sheet B2B (MMK)')
-      )
   )
 );
 
@@ -555,13 +545,9 @@ to authenticated
 using (
   exists (
     select 1 from public.profiles
-    join public.price_lists on price_lists.id = profiles.price_list_id
     where profiles.id = auth.uid()
+      and profiles.wholesale_status = 'approved'
       and profiles.price_list_id = product_price_tiers.price_list_id
-      and (
-        (profiles.role = 'wholesale' and profiles.wholesale_status = 'approved')
-        or (profiles.role = 'normal' and profiles.b2b_status = 'approved' and price_lists.name = 'Sheet B2B (MMK)')
-      )
   )
 );
 

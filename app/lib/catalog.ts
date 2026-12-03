@@ -1,7 +1,16 @@
 import type { Product } from "../data/products";
-import { isLaptopSheet, productionSheetTitle } from "./production-sheet-names";
 
 export type CatalogSection = "Laptops" | "Accessories" | "PC Parts";
+
+export const CATALOG_BATCH_SIZE = 400;
+
+export function matchesCatalogSearch(product: Product, search: string) {
+  const query = search.trim().toLowerCase();
+  if (!query) return true;
+
+  return [product.name, product.brand, product.category, product.fullSpecs?.modelNumber]
+    .some((value) => typeof value === "string" && value.toLowerCase().includes(query));
+}
 
 export const CATALOG_SECTION_DETAILS: Record<
   CatalogSection,
@@ -20,23 +29,17 @@ export const CATALOG_SECTION_DETAILS: Record<
     href: "/catalog/accessories",
   },
   "PC Parts": {
-    title: productionSheetTitle("PC Parts"),
+    title: "PC Parts",
     description:
       "Browse CPUs, GPUs, motherboards, memory, storage, power supplies, cases, and cooling parts.",
     href: "/catalog/pc-parts",
   },
 };
 
-export const laptopCategories = {
-  "new-clearance": { title: productionSheetTitle("Laptops"), sourceSheet: productionSheetTitle("Laptops") },
-  used: { title: "Used Laptops", sourceSheet: "Used Laptops" },
-} as const;
-
 export function belongsToCatalogSection(
   product: Product,
   section: CatalogSection
 ) {
-  if (isLaptopSheet(product.sourceSheet)) return section === "Laptops";
   if (product.sourceSheet) return product.sourceSheet === section;
   if (section === "Laptops") return product.type === "laptop";
   if (section === "Accessories") return product.type === "accessory";

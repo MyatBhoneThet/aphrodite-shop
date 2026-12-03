@@ -71,4 +71,25 @@ describe("sheet stock locations", () => {
     expect(productDeliveryEstimate(product([{ status: "BKK", quantity: 0 }, { status: "YGN APD", quantity: 1 }]), nearby)).toBe(nearby);
     expect(productDeliveryEstimate(product([{ status: "BKK", quantity: 1 }, { status: "YGN APD", quantity: 1 }]), nearby)?.maxDays).toBe(10);
   });
+  it("estimates 2 days for local in-stock laptops and 10 days for available Bangkok units", () => {
+    const laptop = {
+      type: "laptop" as const,
+      stock: "In Stock" as const,
+      ...product([{ status: "BKK", quantity: 0 }, { status: "YGN APD", quantity: 1 }]),
+    };
+    expect(productDeliveryEstimate(laptop, null)).toMatchObject({ minDays: 2, maxDays: 2 });
+    laptop.fullSpecs.deliveryStockLocations[1].status = "Main warehouse";
+    expect(productDeliveryEstimate(laptop, nearby)).toMatchObject({ minDays: 2, maxDays: 2 });
+    laptop.fullSpecs.deliveryStockLocations[0].quantity = 1;
+    expect(productDeliveryEstimate(laptop, null)).toMatchObject({ minDays: 10, maxDays: 10 });
+    expect(productDeliveryEstimate({ ...laptop, stock: "Out of Stock" }, nearby)).toBeNull();
+  });
+  it.each(["Accessories", "PC Parts"])("uses fixed warehouse estimates for in-stock %s", sourceSheet => {
+    const item = { type: "accessory" as const, stock: "In Stock" as const, sourceSheet,
+      ...product([{ status: "YGN APD", quantity: 1 }, { status: "BKK", quantity: 0 }]) };
+    expect(productDeliveryEstimate(item, null)).toMatchObject({ minDays: 2, maxDays: 2 });
+    item.fullSpecs.deliveryStockLocations[1].quantity = 1;
+    expect(productDeliveryEstimate(item, null)).toMatchObject({ minDays: 10, maxDays: 10 });
+    expect(productDeliveryEstimate({ ...item, stock: "Out of Stock" }, nearby)).toBeNull();
+  });
 });

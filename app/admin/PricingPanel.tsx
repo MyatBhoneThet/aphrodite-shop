@@ -43,7 +43,7 @@ async function readError(response: Response) {
   return data?.error ?? "Request failed.";
 }
 
-export default function PricingPanel() {
+export default function PricingPanel({ canManage = true }: { canManage?: boolean }) {
   const a = useAdminText();
   const [priceLists, setPriceLists] = useState<PriceList[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
@@ -75,7 +75,7 @@ export default function PricingPanel() {
           headers: authHeaders(),
           cache: "no-store",
         }),
-        fetch("/api/products?limit=100", {
+        fetch("/api/products?limit=100&includeUnavailable=true", {
           headers: authHeaders(),
           cache: "no-store",
         }),
@@ -335,16 +335,16 @@ export default function PricingPanel() {
               >
                 {list.is_active ? a("active") : a("inactive")}
               </span>
-              <button
+              {canManage && <button
                 onClick={() => toggleListActive(list)}
                 className="text-xs text-zinc-500 underline"
               >
                 {list.is_active ? a("deactivate") : a("activate")}
-              </button>
+              </button>}
             </div>
           ))}
 
-          <form onSubmit={createPriceList} className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          {canManage && <form onSubmit={createPriceList} className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <input
               value={newListName}
               onChange={(event) => setNewListName(event.target.value)}
@@ -357,7 +357,7 @@ export default function PricingPanel() {
               className="rounded-full bg-red-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-zinc-400"
             >
                {a("Add")} </button>
-          </form>
+          </form>}
         </div>
       </div>
 
@@ -370,7 +370,7 @@ export default function PricingPanel() {
              {a("The tier with the highest minimum quantity ≤ the ordered quantity applies. Below every tier the retail price is used.")} </p>
         </div>
 
-        <form onSubmit={addTier} className="flex flex-wrap items-end gap-3 border-b p-5">
+        {canManage && <form onSubmit={addTier} className="flex flex-wrap items-end gap-3 border-b p-5">
           <div>
             <label className="mb-1 block text-xs font-semibold">{a("Product")}</label>
             <select
@@ -423,7 +423,7 @@ export default function PricingPanel() {
             className="rounded-full bg-red-600 px-5 py-2 text-sm font-semibold text-white disabled:bg-zinc-400"
           >
              {a("Add tier")} </button>
-        </form>
+        </form>}
 
         {tiers.length === 0 ? (
           <p className="p-5 text-sm text-zinc-500">
@@ -437,7 +437,7 @@ export default function PricingPanel() {
                   <th className="p-4">{a("Min quantity")}</th>
                   <th className="p-4">{a("Unit price")}</th>
                   <th className="p-4">{a("Status")}</th>
-                  <th className="p-4">{a("Action")}</th>
+                  {canManage && <th className="p-4">{a("Action")}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -459,7 +459,7 @@ export default function PricingPanel() {
                         {tier.is_active ? a("active") : a("inactive")}
                       </span>
                     </td>
-                    <td className="p-4">
+                    {canManage && <td className="p-4">
                       <div className="flex gap-2">
                         <button
                           onClick={() => toggleTierActive(tier)}
@@ -473,7 +473,7 @@ export default function PricingPanel() {
                         >
                            {a("Delete")} </button>
                       </div>
-                    </td>
+                    </td>}
                   </tr>
                 ))}
               </tbody>

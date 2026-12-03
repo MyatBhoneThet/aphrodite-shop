@@ -10,11 +10,8 @@ import { useLanguage } from "../lib/language";
 import LastOrderStatusBar from "./LastOrderStatusBar";
 import GuestCartLink from "./GuestCartLink";
 import { thumbnailSrc } from "../lib/thumbnail";
-import { CATALOG_SECTION_DETAILS } from "../lib/catalog";
 
-const catalogLinks = Object.values(CATALOG_SECTION_DETAILS);
-
-type CurrentUser = { email: string; role: UserRole; wholesale_status?: string; b2b_status?: string };
+type CurrentUser = { email: string; role: UserRole; wholesale_status?: string };
 type Props = {
   search: string;
   setSearch: (value: string) => void;
@@ -30,7 +27,7 @@ type Props = {
 /**
  * A category link that shows where you are. Black by default, red on hover,
  * and red with an underline bar while its page (or a page under it) is open,
- * so "PC Components" reads as selected on /catalog/pc-parts.
+ * so "PC Parts" reads as selected on /catalog/pc-parts.
  */
 function NavLink({ href, children, className = "" }: { href: string; children: React.ReactNode; className?: string }) {
   const pathname = usePathname() ?? "";
@@ -89,14 +86,14 @@ export default function Navbar({ search, setSearch, searchSuggestions, language,
       <div className="mx-auto flex max-w-[92rem] flex-nowrap items-center gap-2 px-3 py-3 sm:flex-wrap sm:gap-4 sm:px-4 lg:px-6">
         <Link href="/" aria-label="Aphrodite Myanmar home" className="w-[84px] shrink-0 min-[360px]:w-[92px] min-[460px]:w-[120px] sm:w-44"><BrandLogo className="h-9 sm:h-12" /></Link>
         {/* whitespace-nowrap on every link: without it the labels break
-            across lines once the signed-in account controls take
+            mid-word ("PC / Parts") once the signed-in account controls take
             their share of the row. Returns and Support appear only on very
             wide screens -- both stay reachable from the Account menu and the
             category bar below. */}
         <nav className="hidden shrink-0 items-center gap-4 text-sm font-semibold 2xl:flex">
-          {catalogLinks.map(({ href, title }) => (
-            <NavLink key={href} href={href} className="py-1.5">{text(title)}</NavLink>
-          ))}
+          <NavLink href="/catalog/laptops" className="py-1.5">{text("Laptops")}</NavLink>
+          <NavLink href="/catalog/accessories" className="py-1.5">{text("Accessories")}</NavLink>
+          <NavLink href="/catalog/pc-parts" className="py-1.5">{text("PC Parts")}</NavLink>
           <NavLink href="/find-my-laptop" className="py-1.5">{text("Find Laptop")}</NavLink>
           <NavLink href="/pc-builder" className="py-1.5">{text("PC Builder")}</NavLink>
           <Link href="/returns" className="hidden whitespace-nowrap hover:text-red-600 2xl:inline">{t("nav.returns")}</Link>
@@ -130,13 +127,7 @@ export default function Navbar({ search, setSearch, searchSuggestions, language,
         </div>
       </div>
       <div className="px-4 pb-3 md:hidden"><SearchBox search={search} setSearch={setSearch} suggestions={searchSuggestions} /></div>
-      <nav aria-label={text("Product categories")} className="scrollbar-none flex items-center gap-4 overflow-x-auto whitespace-nowrap border-t border-zinc-100 px-4 py-1 text-xs font-semibold sm:gap-5 sm:px-5 sm:text-sm [&>a]:inline-flex [&>a]:min-h-11 [&>a]:shrink-0 [&>a]:items-center">
-        {catalogLinks.map(({ href, title }) => (
-          <NavLink key={href} href={href}>{text(title)}</NavLink>
-        ))}
-        <NavLink href="/find-my-laptop">{text("Find my laptop")} →</NavLink>
-        <NavLink href="/pc-builder">{text("Build a PC")} →</NavLink>
-      </nav>
+      <nav aria-label={text("Product categories")} className="scrollbar-none flex items-center gap-4 overflow-x-auto whitespace-nowrap border-t border-zinc-100 px-4 py-1 text-xs font-semibold sm:gap-5 sm:px-5 sm:text-sm [&>a]:inline-flex [&>a]:min-h-11 [&>a]:shrink-0 [&>a]:items-center"><NavLink href="/catalog/laptops">{text("Laptops")}</NavLink><NavLink href="/catalog/accessories">{text("Accessories")}</NavLink><NavLink href="/catalog/pc-parts">{text("PC Parts")}</NavLink><NavLink href="/find-my-laptop">{text("Find my laptop")} →</NavLink><NavLink href="/pc-builder">{text("Build a PC")} →</NavLink></nav>
       <LastOrderStatusBar enabled={Boolean(currentUser && currentUser.role !== "admin" && currentUser.role !== "staff")} />
     </header>
   );

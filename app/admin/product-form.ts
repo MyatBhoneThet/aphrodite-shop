@@ -1,4 +1,3 @@
-import { isLaptopSheet, isProductionSheetName } from "../lib/production-sheet-names";
 import type { Product } from "../data/products";
 import { productPhotos } from "../lib/product-gallery";
 import type { ProductFormState } from "./types";
@@ -8,7 +7,7 @@ type SheetTab = ProductFormState["sourceSheet"];
 // Starting points for the specs editors. Laptops show example values; the
 // other tabs list the usual fields empty, so nothing untrue is saved when they
 // are left alone (empty fields are skipped).
-const DEFAULT_SPECS: Record<Exclude<SheetTab, "Used Laptops">, { specs: object; fullSpecs: object }> = {
+const DEFAULT_SPECS: Record<SheetTab, { specs: object; fullSpecs: object }> = {
   Laptops: {
     specs: {
       cpu: "Intel Core i5",
@@ -57,10 +56,9 @@ const DEFAULT_SPECS: Record<Exclude<SheetTab, "Used Laptops">, { specs: object; 
 };
 
 export function defaultSpecsFor(sheet: SheetTab) {
-  const defaults = DEFAULT_SPECS[isLaptopSheet(sheet) ? "Laptops" : sheet];
   return {
-    specs: JSON.stringify(defaults.specs, null, 2),
-    fullSpecs: JSON.stringify(sheet === "Used Laptops" ? { ...defaults.fullSpecs, condition: "Used", warranty: "" } : defaults.fullSpecs, null, 2),
+    specs: JSON.stringify(DEFAULT_SPECS[sheet].specs, null, 2),
+    fullSpecs: JSON.stringify(DEFAULT_SPECS[sheet].fullSpecs, null, 2),
   };
 }
 
@@ -74,8 +72,8 @@ export function switchSheetTab(form: ProductFormState, sourceSheet: SheetTab): P
   return {
     ...form,
     sourceSheet,
-    type: isLaptopSheet(sourceSheet) ? "laptop" : "accessory",
-    category: isLaptopSheet(sourceSheet) ? "Laptop" : "",
+    type: sourceSheet === "Laptops" ? "laptop" : "accessory",
+    category: sourceSheet === "Laptops" ? "Laptop" : "",
     specs: form.specs === before.specs ? after.specs : form.specs,
     fullSpecs: form.fullSpecs === before.fullSpecs ? after.fullSpecs : form.fullSpecs,
   };
@@ -84,14 +82,13 @@ export function switchSheetTab(form: ProductFormState, sourceSheet: SheetTab): P
 // Used until the tab has products of its own to take categories from.
 const FALLBACK_CATEGORIES: Record<SheetTab, string[]> = {
   Laptops: ["Laptop"],
-  "Used Laptops": ["Laptop"],
   Accessories: ["Mouse", "Keyboard", "Monitor", "Headset", "Speaker", "Printer"],
   "PC Parts": ["CPU", "GPU", "Mobo", "PC - RAM", "SSD", "PSU", "PC Case", "CPU Cooler"],
 };
 
 /** Categories already used in a tab, most used first. Laptops have just one. */
 export function categoriesForSheet(products: Product[], sheet: SheetTab) {
-  if (isLaptopSheet(sheet)) return FALLBACK_CATEGORIES.Laptops;
+  if (sheet === "Laptops") return FALLBACK_CATEGORIES.Laptops;
 
   const counts = new Map<string, number>();
   for (const product of products) {
@@ -116,13 +113,7 @@ export function emptyProductForm(): ProductFormState {
     wholesalePrice: "",
     gallery: [],
     stock: "In Stock",
-    stockQuantity: "1",
-    code: "",
-    serialNumber: "",
-    b2bPrice: "",
-    sheetWholesalePrice: "",
-    statusCode: "",
-    stockStatus: "",
+    stockQuantity: "100",
     ...defaultSpecsFor("Laptops"),
   };
 }
@@ -130,16 +121,10 @@ export function emptyProductForm(): ProductFormState {
 export function productToForm(product: Product): ProductFormState {
   return {
     id: product.id,
-    code: "",
-    serialNumber: "",
-    b2bPrice: "",
-    sheetWholesalePrice: "",
-    statusCode: "",
-    stockStatus: "",
     name: product.name,
     type: product.type,
     sourceSheet:
-      isProductionSheetName(product.sourceSheet)
+      product.sourceSheet === "Accessories" || product.sourceSheet === "PC Parts"
         ? product.sourceSheet
         : product.type === "laptop"
           ? "Laptops"

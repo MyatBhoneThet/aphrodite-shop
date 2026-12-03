@@ -4,7 +4,6 @@ import { FormEvent, useState } from "react";
 import type { Product } from "../data/products";
 import { authHeaders } from "../lib/client-auth";
 import { PRODUCT_PLACEHOLDER, normalizeGallery } from "../lib/product-gallery";
-import { isLaptopSheet, productionSheetTitle, sheetProductColumns } from "../lib/production-sheet-names";
 import { emptyProductForm, getErrorMessage, parseJsonObject } from "./product-form";
 import { confirmAction } from "./confirm";
 import { fetchWithReauth } from "./reauth";
@@ -31,9 +30,8 @@ export function useProductAdmin({ loadDashboardData, setMessage, setError }: Opt
     setIsSavingProduct(true);
 
     try {
-      const isNewLaptop = !productForm.id && isLaptopSheet(productForm.sourceSheet);
       const price = Number(productForm.price);
-      const wholesalePrice = !isNewLaptop && productForm.wholesalePrice
+      const wholesalePrice = productForm.wholesalePrice
         ? Number(productForm.wholesalePrice)
         : undefined;
 
@@ -48,8 +46,8 @@ export function useProductAdmin({ loadDashboardData, setMessage, setError }: Opt
       }
 
       if (
-        wholesalePrice !== undefined &&
-        (!Number.isFinite(wholesalePrice) || wholesalePrice < 0)
+        productForm.wholesalePrice &&
+        (!Number.isFinite(wholesalePrice) || Number(wholesalePrice) < 0)
       ) {
         throw new Error("Wholesale price must be a valid number.");
       }
@@ -65,27 +63,11 @@ export function useProductAdmin({ loadDashboardData, setMessage, setError }: Opt
         throw new Error("Stock quantity must be a whole number of 0 or more.");
       }
 
-      const { b2bPrice, sheetWholesalePrice, sourceSheet, statusCode, stockStatus } = productForm;
-      const columns = sheetProductColumns[sourceSheet];
-      const payload = {
+      const payload: Partial<Product> = {
         name: productForm.name.trim(),
         type: productForm.type,
-        // Only new products use the sheet row fields.
-        ...(productForm.id ? {} : {
-          sourceSheet,
-          sheetFields: {
-            statusCode: statusCode.trim(),
-            stockStatus: stockStatus.trim(),
-            b2bPrice: columns.b2bPrice && b2bPrice !== "" ? Number(b2bPrice) : undefined,
-            wholesalePrice: columns.wholesalePrice && sheetWholesalePrice !== "" ? Number(sheetWholesalePrice) : undefined,
-          },
-        }),
-        ...(isNewLaptop ? {
-          laptopUnit: {
-            code: productForm.code.trim(),
-            serialNumber: productForm.serialNumber.trim(),
-          },
-        } : {}),
+        // Only a new product is placed in a sheet tab; edits never move it.
+        ...(productForm.id ? {} : { sourceSheet: productForm.sourceSheet }),
         category: productForm.category.trim(),
         brand: productForm.brand.trim(),
         price,
@@ -142,7 +124,7 @@ export function useProductAdmin({ loadDashboardData, setMessage, setError }: Opt
           productForm.id
             ? "Product updated successfully."
             : data?.product?.sourceSheet
-              ? `Product added to the website and to the "${productionSheetTitle(data.product.sourceSheet)}" tab of the Google Sheet.`
+              ? `Product added to the website and to the "${data.product.sourceSheet}" tab of the Google Sheet.`
               : "Product added successfully."
         );
       }
@@ -161,7 +143,7 @@ export function useProductAdmin({ loadDashboardData, setMessage, setError }: Opt
       consequences: [
         "You can restore it from Recently deleted, with the stock it had, within 30 days.",
         ...(product.sourceSheet
-          ? [`Its row stays in the "${productionSheetTitle(product.sourceSheet)}" tab of the Google Sheet until the 30 days are up, then it is deleted there too.`]
+          ? [`Its row stays in the "${product.sourceSheet}" tab of the Google Sheet until the 30 days are up, then it is deleted there too.`]
           : []),
         "After 30 days it is erased for good.",
       ],

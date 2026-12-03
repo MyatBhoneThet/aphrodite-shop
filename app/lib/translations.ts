@@ -135,7 +135,7 @@ export const translations = {
   // Navigation and shared buttons
   "nav.laptops": { en: "Laptops", my: "လက်ပ်တော့များ" },
   "nav.accessories": { en: "Accessories", my: "ဆက်စပ်ပစ္စည်းများ" },
-  "nav.pcParts": { en: "PC Components", my: "ကွန်ပျူတာ အစိတ်အပိုင်းများ" },
+  "nav.pcParts": { en: "PC Parts", my: "ကွန်ပျူတာ အစိတ်အပိုင်းများ" },
   "nav.findLaptop": { en: "Find Laptop", my: "လက်ပ်တော့ ရှာရန်" },
   "nav.pcBuilder": { en: "PC Builder", my: "ကွန်ပျူတာ ဆင်ရန်" },
   "nav.search": { en: "Search products...", my: "ပစ္စည်း ရှာရန်..." },
@@ -311,7 +311,6 @@ export const translations = {
   "detail.quantity": { en: "Quantity", my: "အရေအတွက်" },
   "detail.decrease": { en: "Decrease quantity", my: "အရေအတွက် လျှော့ရန်" },
   "detail.increase": { en: "Increase quantity", my: "အရေအတွက် တိုးရန်" },
-  "detail.stockLimit": { en: "Only {count} is in-stock.", my: "ပစ္စည်း {count} ခုသာ လက်ကျန်ရှိပါသည်။" },
   "detail.unitPrice": { en: "Unit price", my: "တစ်ခုချင်း စျေးနှုန်း" },
   "detail.retail": { en: "Retail", my: "အလက်" },
   "detail.related": { en: "Related Products", my: "ဆက်စပ် ပစ္စည်းများ" },

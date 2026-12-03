@@ -1,12 +1,9 @@
 import type { Metadata } from "next";
 import CategoryCatalogPage from "../../components/CategoryCatalogPage";
-import { CATALOG_SECTION_DETAILS } from "../../lib/catalog";
-
-const { title, description } = CATALOG_SECTION_DETAILS["PC Parts"];
 
 export const metadata: Metadata = {
-  title: `${title} | Aphrodite Store`,
-  description,
+  title: "PC Parts | Aphrodite Store",
+  description: "Browse CPUs, GPUs, motherboards, memory, storage, power supplies, cases, and cooling parts.",
 };
 
 export default function PcPartsCatalogPage() {

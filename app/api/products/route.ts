@@ -6,6 +6,7 @@ import {
   getProductsForViewer,
 } from "@/app/lib/backend";
 import { handleRouteError } from "@/app/lib/errors";
+import { catalogCard } from "@/app/lib/catalog-card";
 import { readJsonBody } from "@/app/lib/request";
 import { firstIssueMessage, productInputSchema } from "@/app/lib/validation";
 
@@ -14,6 +15,7 @@ export async function GET(request: NextRequest) {
     const searchParams = request.nextUrl.searchParams;
     const limit = searchParams.get("limit");
     const offset = searchParams.get("offset");
+    const compact = searchParams.get("view") === "catalog";
 
     // Viewer-aware response: anonymous/normal viewers get retail data only;
     // approved wholesale accounts additionally get their own price tiers;
@@ -25,15 +27,15 @@ export async function GET(request: NextRequest) {
       type: searchParams.get("type"),
       category: searchParams.get("category"),
       sourceSheet: searchParams.get("sourceSheet"),
+      includeUnavailable: searchParams.get("includeUnavailable") === "true",
       stock:
         searchParams.get("stock") ??
         (searchParams.get("inStock") === "true" ? "In Stock" : null),
       limit: limit ? Number(limit) : null,
       offset: offset ? Number(offset) : null,
-      adminPhotos: searchParams.get("view") === "admin",
-    });
+    }, compact);
 
-    return NextResponse.json({ products });
+    return NextResponse.json({ products: compact ? products.map(catalogCard) : products });
   } catch (error) {
     return handleRouteError("products.list", error);
   }

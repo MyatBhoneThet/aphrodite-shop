@@ -75,7 +75,6 @@ function productionValues(): ProductionSheetsValues {
   });
 
   return {
-    "Used Laptops": [["Code", "SN", "Model No", "Warranty", "Brand", "Model", "Specs ( Details )", "Closing Stock Qty", "Retail Price (MMK)"]],
     Laptops: [
       [],
       [],
@@ -344,15 +343,11 @@ describe("production Google Sheets parser", () => {
     );
   });
 
-  it.each([
-    ["Laptops", "New & Clearance Laptops"],
-    ["Accessories", "Accessories"],
-    ["PC Parts", "PC Components"],
-  ] as const)("rejects missing selling-price column for %s instead of publishing purchase costs", (sheet, title) => {
+  it.each(["Laptops", "Accessories", "PC Parts"] as const)("rejects missing selling-price column in %s instead of publishing purchase costs", sheet => {
     const values = productionValues();
     const column = values[sheet][5].indexOf("Retail Price MMK");
     values[sheet][5][column] = "Old Price";
-    expect(() => parseProductionSheets(values)).toThrow(`${title}: required column "retail_price_mmk" is missing.`);
+    expect(() => parseProductionSheets(values)).toThrow(`${sheet}: required column "retail_price_mmk" is missing.`);
   });
 
   it("accepts formatted numeric MMK and never applies the THB conversion twice", () => {

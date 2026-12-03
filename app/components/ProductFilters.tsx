@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { CATALOG_SECTION_DETAILS } from "../lib/catalog";
 import {
   countActiveProductFilters,
   EMPTY_PRODUCT_FILTERS,
@@ -20,12 +19,6 @@ type Props = {
 const fieldClassName =
   "mt-1.5 min-h-9 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-[11px] outline-none transition duration-200 hover:border-zinc-400 focus:border-red-500 focus:ring-4 focus:ring-red-100 sm:mt-2 sm:rounded-xl sm:px-3 sm:py-2.5 sm:text-sm motion-reduce:transition-none";
 
-const productTypeLabels = {
-  laptop: CATALOG_SECTION_DETAILS.Laptops.title,
-  accessory: CATALOG_SECTION_DETAILS.Accessories.title,
-  pc_part: CATALOG_SECTION_DETAILS["PC Parts"].title,
-};
-
 export default function ProductFilters({
   brands,
   categories,
@@ -39,9 +32,9 @@ export default function ProductFilters({
   const activeFilters: { key: keyof ProductFilterState; label: string }[] = [
     ...(filters.minPrice ? [{ key: "minPrice" as const, label: `${text("Minimum price (MMK)")}: ${filters.minPrice}` }] : []),
     ...(filters.maxPrice ? [{ key: "maxPrice" as const, label: `${text("Maximum price (MMK)")}: ${filters.maxPrice}` }] : []),
-    ...(filters.type !== "all" ? [{ key: "type" as const, label: `${text("Product type")}: ${text(productTypeLabels[filters.type])}` }] : []),
+    ...(filters.type !== "all" ? [{ key: "type" as const, label: `${text("Product type")}: ${text(filters.type === "pc_part" ? "PC Parts" : filters.type === "laptop" ? "Laptops" : "Accessories")}` }] : []),
     ...(filters.category !== "all" ? [{ key: "category" as const, label: `${text("Category")}: ${text(filters.category)}` }] : []),
-    ...(filters.stock !== "all" ? [{ key: "stock" as const, label: `${text("Stock")}: ${text(filters.stock)}` }] : []),
+    ...(filters.stock !== "all" ? [{ key: "stock" as const, label: `${text("Stock")}: ${text(filters.stock === "Out of Stock" ? "Coming Soon" : filters.stock)}` }] : []),
     ...(filters.brand !== "all" ? [{ key: "brand" as const, label: `${text("Brand")}: ${filters.brand}` }] : []),
     ...(filters.sort !== "recommended" ? [{ key: "sort" as const, label: `${text("Sort")}: ${t(filters.sort === "price-asc" ? "filter.priceLowHigh" : filters.sort === "price-desc" ? "filter.priceHighLow" : "filter.nameAZ")}` }] : []),
   ];
@@ -125,9 +118,9 @@ export default function ProductFilters({
                 }
               >
                 <option value="all">{t("filter.allTypes")}</option>
-                {Object.entries(productTypeLabels).map(([type, label]) => (
-                  <option key={type} value={type}>{text(label)}</option>
-                ))}
+                <option value="laptop">{text("Laptops")}</option>
+                <option value="accessory">{text("Accessories")}</option>
+                <option value="pc_part">{text("PC Parts")}</option>
               </select>
             </label>
 
@@ -161,7 +154,7 @@ export default function ProductFilters({
               >
                 <option value="all">{t("filter.allStock")}</option>
                 <option value="In Stock">{t("product.inStock")}</option>
-                <option value="Out of Stock">{t("product.outOfStock")}</option>
+                <option value="Out of Stock">{text("Coming Soon")}</option>
               </select>
             </label>
 

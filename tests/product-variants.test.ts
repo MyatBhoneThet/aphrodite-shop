@@ -51,56 +51,12 @@ describe("grouping versions of one model", () => {
     expect(groupProductVariants([a, b])).toHaveLength(1);
   });
 
-  it("shows different specifications, condition and warranty as selectable variants", () => {
+  it("keeps different specifications, condition and warranty as distinct listings", () => {
     const a = laptop(1, { name: "Latitude", fullSpecs: { condition: "New", warranty: "1 year" } });
     const ram = { ...a, id: 2, specs: { ...a.specs, ram: "32 GB RAM" } };
     const used = { ...a, id: 3, fullSpecs: { ...a.fullSpecs, condition: "Used" } };
     const warranty = { ...a, id: 4, fullSpecs: { ...a.fullSpecs, warranty: "2 years" } };
-    const [listing] = groupProductVariants([a, ram, used, warranty]);
-    expect(listing.model).toBe("Latitude");
-    expect(listing.options.map(option => option.id).sort()).toEqual([1, 2, 3, 4]);
-  });
-
-  it("offers screen sizes from separate laptops as links to their own product IDs", () => {
-    const smaller = laptop(14, { name: "MacBook Air", brand: "Apple", specs: { display: "14-inch FHD" }, price: 1000000 });
-    const larger = laptop(16, { name: "MacBook Air", brand: "Apple", specs: { display: '16" FHD' }, price: 1100000 });
-    const groups = groupProductVariants([larger, smaller]);
-    expect(groups).toHaveLength(1);
-    expect(groups[0]).toMatchObject({
-      model: "MacBook Air",
-      options: [
-        { id: 14, label: "14-inch", price: 1000000 },
-        { id: 16, label: "16-inch", price: 1100000 },
-      ],
-    });
-  });
-
-  it("uses only screen size when it distinguishes variants with several spec differences", () => {
-    const pro = { name: "Laptop Pro", brand: "Example" };
-    const lower = laptop(1, { ...pro, specs: { display: "14-inch FHD", cpu: "Ryzen 7 7840HS", ram: "8GB DDR4", storage: "256GB SSD" }, fullSpecs: { warranty: "1 Year" } });
-    const upper = laptop(2, { ...pro, specs: { display: "16-inch FHD", cpu: "Ryzen 9 8945HS", ram: "16GB DDR5", storage: "1TB SSD" }, fullSpecs: { warranty: "2 Years" } });
-    expect(variantOptions([lower, upper]).map(option => option.label)).toEqual(["14-inch", "16-inch"]);
-  });
-
-  it("adds a second difference only to choices with the same primary label", () => {
-    const smaller = laptop(1, { specs: { display: "14-inch", ram: "16GB" } });
-    const larger = laptop(2, { specs: { display: "16-inch", ram: "16GB" } });
-    const largerWithMoreMemory = laptop(3, { specs: { display: "16.0-inch", ram: "32GB" } });
-    expect(variantOptions([smaller, larger, largerWithMoreMemory]).map(option => option.label))
-      .toEqual(["14-inch", "16-inch · 16 GB", "16-inch · 32 GB"]);
-  });
-
-  it("uses short numbered labels when only long raw descriptions differ", () => {
-    const detail = "Ryzen 7 5800H - Radeon - 8GB DDR4 - 512GB SSD - 16-inch - 720p HD camera - Windows 11 Home";
-    const first = laptop(1, { specs: { detail: detail.repeat(3) } });
-    const second = laptop(2, { specs: { detail: detail.replace("720p", "1080p").repeat(3) } });
-    expect(variantOptions([first, second]).map(option => option.label)).toEqual(["Option 1", "Option 2"]);
-  });
-
-  it("collapses duplicate units despite different stock locations", () => {
-    const a = laptop(1, { name: "Latitude", fullSpecs: { deliveryStockLocations: [{ status: "BKK", quantity: 1 }] } });
-    const b = laptop(2, { name: "Latitude", fullSpecs: { deliveryStockLocations: [{ status: "YGN APD", quantity: 1 }] } });
-    expect(groupProductVariants([a, b])).toMatchObject([{ product: { id: 1 }, options: [] }]);
+    expect(groupProductVariants([a, ram, used, warranty])).toHaveLength(4);
   });
 
   it("groups accessories and PC parts only within their own categories and source tabs", () => {

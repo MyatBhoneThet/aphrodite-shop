@@ -1,14 +1,8 @@
 import type { Product } from "../data/products";
 export type ProductPhoto = { url: string; label: string };
-export const PRODUCT_PLACEHOLDER = "/products/production-placeholder.svg";
-export const PRODUCT_PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 export const MAX_PRODUCT_PHOTO_BYTES = 5 * 1024 * 1024;
-
-export function normalizeSheetPhotoModel(value: unknown): string | null {
-  return typeof value === "string" || typeof value === "number"
-    ? String(value).trim().toLowerCase() || null
-    : null;
-}
+export const PRODUCT_PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+export const PRODUCT_PLACEHOLDER = "/products/production-placeholder.svg";
 export function safeImageUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const url = value.trim();
@@ -24,13 +18,13 @@ export function normalizeGallery(value: unknown): ProductPhoto[] {
     if (!url || seen.has(url) || url === PRODUCT_PLACEHOLDER) return [];
     seen.add(url);
     return [{ url, label: typeof item?.label === "string" && item.label.trim() ? item.label.trim().slice(0,80) : `Photo ${i + 1}` }];
-  });
+  }).slice(0, 12);
 }
 export function productPhotos(product: Pick<Product, "image" | "fullSpecs">): ProductPhoto[] {
   const gallery = normalizeGallery(product.fullSpecs?.gallery);
   const cover = safeImageUrl(product.image);
   if (cover && cover !== PRODUCT_PLACEHOLDER && !gallery.some(photo => photo.url === cover)) gallery.unshift({ url: cover, label: "Product view" });
-  return gallery;
+  return gallery.slice(0, 12);
 }
 export function sheetGallery(headers: string[], cells: unknown[]): ProductPhoto[] {
   const photos = [

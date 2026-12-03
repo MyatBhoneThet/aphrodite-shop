@@ -9,13 +9,15 @@ vi.mock("../app/lib/supabase", () => ({
   getProfile: vi.fn(),
 }));
 vi.mock("../app/lib/rate-limit", () => ({
-  checkRateLimit: () => ({ allowed: true }),
+  checkSharedRateLimit: async () => true,
 }));
 
 beforeEach(() => {
   vi.stubEnv("APP_URL", "https://shop.example.com");
   vi.mocked(exchangeOAuthCode).mockResolvedValue({
     access_token: "test-token",
+    refresh_token: "test-refresh",
+    expires_in: 86400,
     user: { id: "customer-1" },
   } as Awaited<ReturnType<typeof exchangeOAuthCode>>);
   vi.mocked(getProfile).mockResolvedValue({ role: "normal" } as Awaited<ReturnType<typeof getProfile>>);
@@ -38,9 +40,13 @@ describe("OAuth callback behind a proxy", () => {
     async (origin) => {
       vi.stubEnv("APP_URL", origin);
       const response = await GET(callback());
-      expect(response.headers.get("location")).toBe(`${origin}/delivery-area`);
+      expect(response.headers.get("location")).toBe(`${origin}/`);
       expect(exchangeOAuthCode).toHaveBeenCalledWith("test-code", "test-verifier");
       expect(response.cookies.get("aphrodite_session")?.value).toBe("test-token");
+      expect(response.cookies.get("aphrodite_session")?.maxAge).toBe(3600);
+      expect(response.cookies.get("aphrodite_refresh")).toMatchObject({
+        value: "test-refresh", httpOnly: true, sameSite: "strict", maxAge: 432000,
+      });
       expect(response.cookies.get(OAUTH_VERIFIER_COOKIE)?.value).toBe("");
     }
   );
@@ -52,7 +58,7 @@ describe("OAuth callback behind a proxy", () => {
 
   it("rejects an external destination", async () => {
     const response = await GET(callback("code=test-code&next=https%3A%2F%2Fevil.example"));
-    expect(response.headers.get("location")).toBe("https://shop.example.com/delivery-area");
+    expect(response.headers.get("location")).toBe("https://shop.example.com/");
   });
 
   it("sends administrators to their dashboard", async () => {

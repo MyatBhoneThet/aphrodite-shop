@@ -79,18 +79,16 @@ export function computeMfaState(input: {
   const required = enrolled || env.ADMIN_MFA_REQUIRED?.trim().toLowerCase() === "all";
   const pending = required && aal !== "aal2" ? (enrolled ? "verify" : "enroll") : null;
 
-  const timestamps = (methods?: string[]) =>
-    (claims.amr ?? [])
-      .filter((entry) => typeof entry.timestamp === "number" && (!methods || methods.includes(entry.method ?? "")))
-      .map((entry) => entry.timestamp as number);
-  // An enrolled account must have confirmed a code recently; one without can
-  // only prove freshness by a recent sign-in with its password.
-  const latest = enrolled
-    ? Math.max(0, ...timestamps(["totp"]))
-    : Math.max(0, ...timestamps(), typeof claims.iat === "number" ? claims.iat : 0);
+  const lastAuthentication = (methods: string[]) =>
+    Math.max(0, ...(claims.amr ?? [])
+      .filter((entry) => typeof entry.timestamp === "number" && methods.includes(entry.method ?? ""))
+      .map((entry) => entry.timestamp as number));
+  // Use the actual password or authenticator event. Refreshing a session also
+  // issues a new token, so its issue time cannot prove recent authentication.
+  const latest = lastAuthentication(enrolled ? ["totp"] : ["password"]);
   const fresh = pending === null && latest > 0 && now - latest <= FRESH_WINDOW_SECONDS;
-  const lastAny = Math.max(0, ...timestamps(), typeof claims.iat === "number" ? claims.iat : 0);
-  const recentSignIn = lastAny > 0 && now - lastAny <= FRESH_WINDOW_SECONDS;
+  const lastSignIn = lastAuthentication(["password", "oauth", "sso/saml", "totp"]);
+  const recentSignIn = lastSignIn > 0 && now - lastSignIn <= FRESH_WINDOW_SECONDS;
 
   return { realRole: input.role, enrolled, aal, pending, fresh, recentSignIn, factors: input.factors };
 }

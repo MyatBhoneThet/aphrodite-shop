@@ -44,6 +44,19 @@ describe("two-step state", () => {
     expect(at(FRESH_WINDOW_SECONDS + 5)).toBe(false);
   });
 
+  it("does not count token renewal as a recent sign-in for authenticator enrollment", () => {
+    const refreshed = token({
+      aal: "aal1",
+      iat: NOW - 5,
+      amr: [
+        { method: "password", timestamp: NOW - 3600 },
+        { method: "token_refresh", timestamp: NOW - 5 },
+      ],
+    });
+    const state = computeMfaState({ role: "admin", factors: [], token: refreshed, now: NOW, env: { ADMIN_MFA_REQUIRED: "all" } });
+    expect(state).toMatchObject({ pending: "enroll", recentSignIn: false, fresh: false });
+  });
+
   it("an admin without two-step is fresh only just after signing in with the password", () => {
     const at = (age: number) => computeMfaState({ role: "admin", factors: [], token: aal1(age), now: NOW, env: {} }).fresh;
     expect(at(60)).toBe(true);

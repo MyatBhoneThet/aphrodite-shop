@@ -45,7 +45,7 @@ export function useSheetSync({ active, loadDashboardData, setMessage, setError }
       const removing = sheetSyncReport?.dryRun ? sheetSyncReport.stockCorrections?.removedFromSheet.length ?? 0 : 0;
       const confirmed = await confirmAction({
         title: "Sync products from the Google Sheet now?",
-        message: "Updates website prices, stock, product details, and model galleries from the workbook.",
+        message: "Prices, stock and product details on the website are replaced with the sheet's.",
         consequences: [
           ...(removing > 0
             ? [`${removing} product${removing === 1 ? " is" : "s are"} no longer in the sheet and will be taken off the website.`]
@@ -79,7 +79,6 @@ export function useSheetSync({ active, loadDashboardData, setMessage, setError }
         warnings?: string[];
         stockCorrections?: SheetSyncReport["stockCorrections"];
         summary?: { bySheet?: { sheet: string; products: number }[] };
-        b2b?: { synced?: number } | null;
         error?: string;
       } | null;
 
@@ -108,7 +107,6 @@ export function useSheetSync({ active, loadDashboardData, setMessage, setError }
         count: data?.count ?? 0,
         skippedCount,
         warnings: data?.warnings ?? [],
-        b2bSynced: data?.b2b?.synced,
         bySheet: data?.summary?.bySheet ?? [],
         stockCorrections,
       });

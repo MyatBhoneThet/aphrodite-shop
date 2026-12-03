@@ -452,11 +452,11 @@ export function orderEmailContent(
   );
   if (!serialRows.length) return content;
   const footer = emailFooterHtml();
-  const serialHtml = `<div style="padding:0 24px 24px">${detailSectionHtml("Assigned laptops — Code / S/N", serialRows)}</div>`;
+  const serialHtml = `<div style="padding:0 24px 24px">${detailSectionHtml("Assigned items — Code / S/N", serialRows)}</div>`;
   return {
     ...content,
     html: content.html.replace(footer, serialHtml + footer),
-    text: content.text + "\n" + detailSectionText("Assigned laptops — Code / S/N", serialRows).join("\n"),
+    text: content.text + "\n" + detailSectionText("Assigned items — Code / S/N", serialRows).join("\n"),
   };
 }
 

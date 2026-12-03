@@ -23,11 +23,6 @@ function product(overrides: Partial<Product>): Product {
 
 describe("catalog section helpers", () => {
   it("keeps workbook tabs in separate storefront sections", () => {
-    for (const sourceSheet of ["Laptops", "Used Laptops"]) {
-      const laptop = product({ type: "laptop", sourceSheet });
-      expect(belongsToCatalogSection(laptop, "Laptops")).toBe(true);
-      expect(belongsToCatalogSection(laptop, "Accessories")).toBe(false);
-    }
     expect(
       belongsToCatalogSection(
         product({ sourceSheet: "Accessories" }),

@@ -1,5 +1,8 @@
 import { effectiveProductPrice } from "./promotions";
 import type { Product } from "../data/products";
+import { PRODUCT_GRADES, availableProductGrade, type ProductGrade } from "./product-grades";
+
+export type CatalogGradePrice = { grade: ProductGrade; price: number };
 
 /**
  * Written into full_specs by the sheet sync when rows of one model differ
@@ -36,12 +39,31 @@ export function productVariant(
   return { group: value.group, model: value.model, label: value.label };
 }
 
-export function productModelName(product: Product) {
-  return productVariant(product)?.model ?? product.name;
+export function isSameVariantGroup(
+  left: Pick<Product, "fullSpecs">,
+  right: Pick<Product, "fullSpecs">
+) {
+  const a = productVariant(left);
+  const b = productVariant(right);
+  return Boolean(a && b && a.group === b.group);
 }
 
-export function isSameVariantGroup(left: Product, right: Product) {
-  return productListingKey(left) === productListingKey(right);
+/** The versions a customer can switch between, smallest first (256 GB before 512 GB). */
+export function variantOptions(products: Product[]): ProductVariantOption[] {
+  return products
+    .flatMap((product) => {
+      const variant = productVariant(product);
+      if (!variant) return [];
+      const price = effectiveProductPrice(product);
+      return [{
+        id: product.id,
+        label: variant.label,
+        price,
+        ...(price < product.price ? { regularPrice: product.price } : {}),
+        stock: product.stock,
+      }];
+    })
+    .sort((left, right) => byLabel.compare(left.label, right.label));
 }
 
 export type ProductGroup<T extends Product> = {
@@ -51,15 +73,16 @@ export type ProductGroup<T extends Product> = {
   model: string | null;
   /** Two or more versions, or empty for an ordinary product. */
   options: ProductVariantOption[];
+  gradePrices?: CatalogGradePrice[];
 };
 
 const LISTING_METADATA = new Set([
-  "gallery", "galleryManagedBy", "photoSource", "promotion", "variant",
-  "archived", "deleted", "code", "serialNumber", "sn", "deliveryStockLocations",
+  "gallery", "galleryManagedBy", "imageSheetGallery", "photoSource", "promotion", "variant",
+  "archived", "deleted", "code", "serialNumber", "sn",
 ]);
 
 function normalizeListingValue(value: unknown): unknown {
-  if (typeof value === "string") return value.trim().toLowerCase().replace(/\s+/g, " ");
+  if (typeof value === "string") return value.trim().toLowerCase().replace(/\s+/g, " ").replace(/\s*[•/]\s*/g, " / ");
   if (Array.isArray(value)) return value.map(normalizeListingValue);
   if (value && typeof value === "object") {
     return Object.fromEntries(Object.entries(value)
@@ -70,161 +93,76 @@ function normalizeListingValue(value: unknown): unknown {
   return value;
 }
 
-/** The displayed model. Inventory, price and checkout stay tied to each product ID. */
+/** A display identity only. Serial units and checkout product IDs stay separate. */
 export function productListingKey(product: Product): string {
+  if (product.listingKey) return product.listingKey;
+  const scope = [product.sourceSheet ?? "", product.type, product.category, product.brand];
+  if (product.type === "laptop" && product.sourceSheet === "Laptops" && product.fullSpecs.modelNumber) {
+    return JSON.stringify(normalizeListingValue([...scope, product.name, product.fullSpecs.modelNumber]));
+  }
+  const variant = productVariant(product);
   return JSON.stringify(normalizeListingValue([
-    product.type === "laptop" ? "" : product.sourceSheet ?? "",
-    product.type,
-    product.category,
-    product.brand,
-    productModelName(product) || product.id,
+    ...scope,
+    variant ? ["variant", variant.group] : [
+      "product", product.name || product.id, product.specs, product.fullSpecs,
+    ],
   ]));
 }
 
-function versionKey(product: Product) {
-  return JSON.stringify(normalizeListingValue([
-    product.sourceSheet ?? "", productVariant(product)?.label, product.specs, product.fullSpecs,
-  ]));
-}
-
-function chooseListing(products: Product[]) {
-  return [...products].sort((a, b) => {
-    const aPrice = effectiveProductPrice(a);
-    const bPrice = effectiveProductPrice(b);
-    return Number(b.stock === "In Stock") - Number(a.stock === "In Stock")
-      || (aPrice > 0 ? aPrice : Infinity) - (bPrice > 0 ? bPrice : Infinity)
-      || a.id - b.id;
-  })[0];
-}
-
-function shortFeature(value: unknown) {
-  if (typeof value !== "string" || /[•·|;\n]/.test(value.trim())) return "";
-  const label = value.trim()
-    .replace(/^(?:CPU|Processor|RAM|Memory|SSD|Storage|GPU|Graphics|Display)\s*:\s*/i, "")
-    .replace(/\s+Processor$/i, "")
-    .replace(/\s+/g, " ");
-  return label.length <= 24 ? label : "";
-}
-
-function shortDisplay(value: unknown) {
-  if (typeof value !== "string") return "";
-  const size = value.match(/\b(\d{1,2}(?:\.\d+)?)\s*[-–]?\s*(?:in(?:ch(?:es)?)?\b|["″])/i)?.[1];
-  return size ? `${Number(size)}-inch` : shortFeature(value);
-}
-
-function shortCapacity(value: unknown) {
-  if (typeof value !== "string") return "";
-  const capacity = value.match(/\b(\d+(?:\.\d+)?)\s*(GB|TB)\b/i);
-  return capacity ? `${capacity[1]} ${capacity[2].toUpperCase()}` : shortFeature(value);
-}
-
-/** Prefer the one field that distinguishes the most choices. */
-function bestDifference(features: string[][]) {
-  let best = -1;
-  let score = 1;
-  for (let column = 0; column < (features[0]?.length ?? 0); column++) {
-    const values = features.map(row => row[column].toLowerCase());
-    const count = new Set(values).size;
-    const candidate = count + (count > 1 && values.every(Boolean) ? 0.5 : 0);
-    if (candidate > score) {
-      best = column;
-      score = candidate;
-    }
-  }
-  return best;
-}
-
-function compactVariantLabels(features: string[][]) {
-  const primary = bestDifference(features);
-  const labels = features.map(row => row[primary] ?? "");
-  const duplicates = new Map<string, number[]>();
-  labels.forEach((label, index) => {
-    const key = label.toLowerCase();
-    const indices = duplicates.get(key) ?? [];
-    indices.push(index);
-    duplicates.set(key, indices);
-  });
-  for (const indices of duplicates.values()) {
-    if (indices.length < 2) continue;
-    const secondary = bestDifference(indices.map(index => features[index]));
-    if (secondary < 0) continue;
-    for (const index of indices) {
-      const label = [labels[index], features[index][secondary]].filter(Boolean).join(" · ");
-      if (label.length <= 36) labels[index] = label;
-    }
-  }
-  return labels;
-}
-
-/** Pick distinct variants and label them with the specifications that differ. */
-export function variantOptions(products: Product[], selectedId?: number): ProductVariantOption[] {
-  const versions = new Map<string, Product[]>();
-  for (const product of products) {
-    const key = versionKey(product);
-    const members = versions.get(key);
-    if (members) members.push(product);
-    else versions.set(key, [product]);
-  }
-  const distinct = [...versions.values()]
-    .map(members => members.find(product => product.id === selectedId) ?? chooseListing(members))
-    .sort((a, b) => a.id - b.id);
-  const features = distinct.map(product => {
-    const { specs, fullSpecs } = product;
-    return [
-      shortDisplay(specs.display ?? fullSpecs.display),
-      shortFeature(productVariant(product)?.label),
-      shortCapacity(specs.ram ?? fullSpecs.ram),
-      shortCapacity(specs.storage ?? fullSpecs.storage),
-      shortFeature(specs.cpu ?? fullSpecs.processor),
-      shortFeature(fullSpecs.graphics),
-      shortFeature(fullSpecs.color),
-      shortFeature(fullSpecs.condition),
-      shortFeature(fullSpecs.warranty),
-      product.sourceSheet === "Used Laptops" ? "Used Laptops" : product.sourceSheet === "Laptops" ? "New & Clearance" : "",
-    ];
-  });
-  const labels = distinct.length === 1 ? [features[0][1]] : compactVariantLabels(features);
-  const labelCounts = new Map<string, number>();
-  for (const label of labels) {
-    const key = label.toLowerCase();
-    labelCounts.set(key, (labelCounts.get(key) ?? 0) + 1);
-  }
-  return distinct.map((product, index) => {
-    const label = labels[index];
-    const price = effectiveProductPrice(product);
-    return {
-      id: product.id,
-      label: label
-        ? labelCounts.get(label.toLowerCase()) === 1 ? label : `${label} · ${index + 1}`
-        : `Option ${index + 1}`,
-      price,
-      ...(price < product.price ? { regularPrice: product.price } : {}),
-      stock: product.stock,
-    };
-  }).sort((left, right) => byLabel.compare(left.label, right.label));
-}
-
-/** One card per model, with direct links to its distinct variants. */
+/** One entry per variant model or matching product, within its own category. */
 export function groupProductVariants<T extends Product>(products: T[]): ProductGroup<T>[] {
+  const entries: T[][] = [];
   const byGroup = new Map<string, T[]>();
+
   for (const product of products) {
     const key = productListingKey(product);
     const members = byGroup.get(key);
-    if (members) members.push(product);
-    else byGroup.set(key, [product]);
+    if (members) {
+      members.push(product);
+      continue;
+    }
+    const entry = [product];
+    byGroup.set(key, entry);
+    entries.push(entry);
   }
 
-  return [...byGroup.values()].map(members => {
-    if (members.length === 1) return { product: members[0], model: null, options: [] };
+  return entries.map((members) => {
+    if (members.length < 2) return { product: members[0], model: null, options: [] };
+
+    if (!productVariant(members[0])) {
+      const pricesByGrade = new Map<ProductGrade, number>();
+      for (const member of members) {
+        const grade = availableProductGrade(member);
+        if (!grade) continue;
+        const price = effectiveProductPrice(member);
+        const current = pricesByGrade.get(grade);
+        if (current === undefined || (price > 0 && (current <= 0 || price < current))) {
+          pricesByGrade.set(grade, price);
+        }
+      }
+      const gradePrices = (Object.keys(PRODUCT_GRADES) as ProductGrade[]).flatMap(grade => {
+        const price = pricesByGrade.get(grade);
+        return price === undefined ? [] : [{ grade, price }];
+      });
+      const available = members.filter(member => member.stock === "In Stock");
+      const candidates = available.length ? available : members;
+      const product = [...candidates].sort((a, b) => {
+        const aPrice = effectiveProductPrice(a);
+        const bPrice = effectiveProductPrice(b);
+        return (aPrice > 0 ? aPrice : Infinity) - (bPrice > 0 ? bPrice : Infinity) || a.id - b.id;
+      })[0];
+      return {
+        product, model: null, options: [],
+        ...(gradePrices.length >= 2 ? { gradePrices } : {}),
+      };
+    }
 
     const options = variantOptions(members);
-    const chosen = options.find(option => option.stock === "In Stock" && option.price > 0)
-      ?? options.find(option => option.stock === "In Stock")
-      ?? options[0];
+    const chosen = options.find((option) => option.stock === "In Stock") ?? options[0];
     return {
-      product: members.find(member => member.id === chosen.id) ?? members[0],
-      model: options.length > 1 ? productModelName(members[0]) : null,
-      options: options.length > 1 ? options : [],
+      product: members.find((member) => member.id === chosen.id) ?? members[0],
+      model: productVariant(members[0])?.model ?? null,
+      options,
     };
   });
 }

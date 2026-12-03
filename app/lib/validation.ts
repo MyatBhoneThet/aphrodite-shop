@@ -10,7 +10,7 @@ const productFields = {
   name: z.string().trim().min(1, "Product name is required."),
   type: z.enum(["laptop", "accessory"]),
   // Which Google Sheet tab a new product is added to.
-  sourceSheet: z.enum(["Laptops", "Used Laptops", "Accessories", "PC Parts"]).optional(),
+  sourceSheet: z.enum(["Laptops", "Accessories", "PC Parts"]).optional(),
   category: z.string().trim().min(1, "Category is required."),
   brand: z.string().trim().min(1, "Brand is required."),
   price: z.number().int().nonnegative("Retail price must be 0 or more."),
@@ -33,16 +33,6 @@ const productFields = {
 
 export const productInputSchema = z.object({
   ...productFields,
-  laptopUnit: z.object({
-    code: z.string().trim(),
-    serialNumber: z.string().trim(),
-  }).optional(),
-  sheetFields: z.object({
-    statusCode: z.string().trim().regex(/^\S*$/, "Enter a single word or code for the first status field.").optional(),
-    stockStatus: z.string().trim().optional(),
-    b2bPrice: z.number().int().nonnegative("B2B price must be 0 or more.").optional(),
-    wholesalePrice: z.number().int().nonnegative("Wholesale price must be 0 or more.").optional(),
-  }).optional(),
   specs: productJsonSchema.default({}),
   fullSpecs: productJsonSchema.default({}),
 });
@@ -245,13 +235,6 @@ export const wholesaleAccountUpdateSchema = z.discriminatedUnion("action", [
     action: z.literal("assign_price_list"),
     price_list_id: z.string().uuid("A valid price list is required."),
   }),
-]);
-
-export const b2bAccountUpdateSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("grant") }),
-  z.object({ action: z.literal("revoke") }),
-  z.object({ action: z.literal("suspend") }),
-  z.object({ action: z.literal("reactivate") }),
 ]);
 
 export const priceListInputSchema = z.object({

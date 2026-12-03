@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     }
     const addresses = await selectCustomerAddresses(user.id);
     const defaultAddress = addresses.find((address) => address.is_default);
-    if (!defaultAddress) {
+    if (!defaultAddress || defaultAddress.latitude === null || defaultAddress.longitude === null) {
       return NextResponse.json({ estimate: null }, { headers });
     }
     return NextResponse.json({

@@ -25,7 +25,7 @@ function safeHref(value: FormDataEntryValue | null) {
 export async function GET(request: NextRequest) {
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "ads");
     return NextResponse.json({ ads: await selectHomepageAds(true) });
   } catch (error) {
     return handleRouteError("admin.home-ads.list", error);
@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
   let uploadedPathMy: string | null = null;
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "ads");
     const form = await request.formData();
     const file = form.get("file");
     assertAdImage(file, "Advertisement");

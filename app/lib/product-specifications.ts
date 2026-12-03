@@ -70,6 +70,8 @@ function addRow(rows: SpecificationRow[], label: string, value: unknown) {
 
 export function classifyPcPart(product: Product): PcPartKind {
   const text = `${product.category} ${product.name}`.toLowerCase();
+  if (/\b(mini[ -]?pc|nuc|pc set|prebuilt|mac mini)\b/.test(text)) return "other";
+  if (/\b(pc fan|case fan|chassis fan)\b/.test(text)) return "other";
   if (/\b(gpu converter|pc cable|power cable|display cable)\b/.test(text)) return "other";
   if (/\b(gpu|graphics card|video card)\b|geforce|radeon|\brtx\b|\bgtx\b/.test(text)) return "gpu";
   if (/motherboard|mainboard|\bmobo\b/.test(text)) return "motherboard";

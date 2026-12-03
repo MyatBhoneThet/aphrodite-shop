@@ -66,7 +66,7 @@ export default function ActivityPanel() {
     <section className="mt-6 rounded-2xl bg-white shadow-sm ring-1 ring-zinc-100">
       <div className="border-b px-5 py-4">
         <h2 className="font-bold">Activity log</h2>
-        <p className="text-sm text-zinc-500">Who changed what, newest first. Covers orders, products, pricing, Wholesale and B2B accounts, staff, support and advertisements.</p>
+        <p className="text-sm text-zinc-500">Who changed what, newest first. Covers orders, products, pricing, wholesale, staff, support and advertisements.</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <button type="button" onClick={() => choose("")} className={chip(category === "")}>All</button>
           {categories.map((item) => (

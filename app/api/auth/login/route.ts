@@ -1,21 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { registerSignIn } from "@/app/lib/admin-signin";
 import { getProfile, loginUser } from "@/app/lib/supabase";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { setSessionCookies } from "@/app/lib/session-cookies";
 import { loginInputSchema } from "@/app/lib/validation";
 import { readJsonBody } from "@/app/lib/request";
 
 export async function POST(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "login");
-
-  if (!rateLimit.allowed) {
-    return NextResponse.json(
-      { error: "Too many login attempts. Please try again later." },
-      { status: 429 }
-    );
-  }
-
   try {
     const parsed = loginInputSchema.safeParse(await readJsonBody(request));
 
@@ -24,6 +15,10 @@ export async function POST(request: NextRequest) {
         { error: "Enter a valid email and password." },
         { status: 400 }
       );
+    }
+
+    if (!await checkSharedRateLimit(request, "login", { identity: parsed.data.email })) {
+      return NextResponse.json({ error: "Too many login attempts. Please try again later." }, { status: 429 });
     }
 
     const session = await loginUser(parsed.data.email, parsed.data.password);
@@ -39,7 +34,7 @@ export async function POST(request: NextRequest) {
 
     return setSessionCookies(
       NextResponse.json({ profile, user: profile, mfa_pending: mfaPending }),
-      session.access_token,
+      session,
       { isBackoffice: profile?.role === "admin" || profile?.role === "staff" }
     );
   } catch (error) {

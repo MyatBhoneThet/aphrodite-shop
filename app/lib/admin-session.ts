@@ -4,10 +4,7 @@
 
 export const ADMIN_SESSION_COOKIE = "aphrodite_admin_session";
 
-// Admin and staff sign-ins last 12 hours, much shorter than the 5 days
-// customers get: a stolen back-office session is the costly kind. The cookie
-// carries the Supabase access token, so the project's JWT expiry (Dashboard >
-// Authentication > Sessions) has to be at least this long for the full 12 hours.
+// Back-office refresh cookies have a shorter idle lifetime than customer cookies.
 export const ADMIN_SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
 
 export function parseCookieHeader(header: string | null, name: string) {

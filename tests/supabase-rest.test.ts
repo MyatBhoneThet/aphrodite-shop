@@ -7,7 +7,7 @@ vi.hoisted(() => {
   vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role-key");
 });
 
-import { hasSheetPhotoSchema, insertAuditLog, selectOrderAuditEvents, selectProducts, upsertProductionProducts } from "../app/lib/supabase";
+import { insertAuditLog, selectOrderAuditEvents } from "../app/lib/supabase";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -31,49 +31,6 @@ const AUDIT_ENTRY = {
 };
 
 describe("Supabase REST responses", () => {
-  it("keeps storefront reads available if the photo relationship has not been migrated", async () => {
-    const request = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({
-        code: "PGRST200",
-        message: "Could not find a relationship between 'products' and 'sheet_model_photos' in the schema cache",
-      }, { status: 400 }))
-      .mockResolvedValueOnce(Response.json([{ id: 1, image: "/old-cover.jpg" }]));
-    vi.stubGlobal("fetch", request);
-
-    await expect(selectProducts({ type: "laptop", limit: 3 })).resolves.toEqual([{ id: 1, image: "/old-cover.jpg" }]);
-    const first = new URL(String(request.mock.calls[0][0])).searchParams;
-    const second = new URL(String(request.mock.calls[1][0])).searchParams;
-    expect(first.get("select")).toContain("sheet_model_photos(gallery)");
-    expect(second.get("select")).not.toContain("sheet_model_photos");
-    expect(second.get("type")).toBe("eq.laptop");
-    expect(second.get("limit")).toBe("3");
-  });
-
-  it("detects an unmigrated database and can write inventory without the photo column", async () => {
-    const request = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json({
-        code: "42703",
-        message: "column products.sheet_photo_model does not exist",
-      }, { status: 400 }))
-      .mockImplementation(async () => Response.json([]));
-    vi.stubGlobal("fetch", request);
-
-    const photoSchemaReady = await hasSheetPhotoSchema();
-    expect(photoSchemaReady).toBe(false);
-    await upsertProductionProducts([{
-      sourceKey: "production:accessories:1",
-      sourceSheet: "Accessories",
-      photoModel: "model one",
-      stockQuantity: 2,
-      price: 400,
-    }], { includeSheetPhotoModel: photoSchemaReady });
-
-    const write = request.mock.calls.find(([, init]) => init?.method === "POST");
-    const [row] = JSON.parse(String(write?.[1]?.body));
-    expect(row).toMatchObject({ stock_quantity: 2, price: 400 });
-    expect(row).not.toHaveProperty("sheet_photo_model");
-  });
-
   // PostgREST answers an insert sent with "Prefer: return=minimal" with 201 and
   // an EMPTY body. Treating that as JSON threw after the row was written, so
   // successful admin actions came back as 500 errors.

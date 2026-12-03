@@ -24,6 +24,5 @@ export function clearStoredAuth() {
 // session cookies (used by proxy.ts to gate /admin/* routes).
 export async function adminLogout() {
   await fetch("/api/auth/logout", { method: "POST" }).catch(() => null);
-  await fetch("/api/admin/logout", { method: "POST" }).catch(() => null);
   clearStoredAuth();
 }

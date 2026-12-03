@@ -228,7 +228,6 @@ describe("the sheet sync leaves a deleted product alone", () => {
 
   it("does not put a product that is in Recently deleted back on sale", async () => {
     const values: ProductionSheetsValues = {
-      "Used Laptops": [["Code", "SN", "Model No", "Warranty", "Brand", "Model", "Specs ( Details )", "Closing Stock Qty", "Retail Price (MMK)"]],
       Laptops: [
         ["Pur No.", "Warranty", "Brand", "Model No", "Model", "Specs (Detail)", "Qty", "Retail Price MMK"],
         ["JU21", "", "Dell", "", "Dell Latitude 3420", "• Intel Core i7 • 16 GB RAM • 256 GB SSD", 4, 2000],

@@ -165,13 +165,7 @@ export type ProductFormState = {
   name: string;
   type: ProductType;
   /** Google Sheet tab a new product is added to. */
-  sourceSheet: import("../lib/production-sheet-names").ProductionSheetName;
-  code: string;
-  serialNumber: string;
-  b2bPrice: string;
-  sheetWholesalePrice: string;
-  statusCode: string;
-  stockStatus: string;
+  sourceSheet: "Laptops" | "Accessories" | "PC Parts";
   category: string;
   brand: string;
   price: string;
@@ -203,7 +197,6 @@ export type SheetSyncReport = {
   count: number;
   skippedCount: number;
   warnings: string[];
-  b2bSynced?: number;
   bySheet: { sheet: string; products: number }[];
 };
 
@@ -216,25 +209,8 @@ export type AutoSyncStatus = {
   lastSyncAt: string | null;
   lastSyncCount: number | null;
   lastError: string | null;
-  photoWarnings?: string[];
 };
 
 export type DeliveryProgressStage = (typeof trackingSteps)[number];
 
-export type AdminPanelId =
-  | "dashboard"
-  | "products"
-  | "orders"
-  | "queue"
-  | "locations"
-  | "support"
-  | "ads"
-  | "wholesale"
-  | "b2b"
-  | "pricing"
-  | "sync"
-  | "staff"
-  | "feedback"
-  | "customers"
-  | "activity"
-  | "security";
+export type { AdminPanelId } from "../lib/staff-permissions";
