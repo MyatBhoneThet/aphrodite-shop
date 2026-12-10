@@ -1,5 +1,7 @@
 "use client";
 
+import { catalogCategory, catalogBrands } from "./lib/product-filters";
+
 import { useEffect, useMemo, useState } from "react";
 import type { Product, UserRole } from "./data/products";
 import Navbar from "./components/Navbar";
@@ -13,11 +15,12 @@ import RecentlyViewedSection from "./components/RecentlyViewedSection";
 import { authHeaders, clearStoredAuth } from "./lib/client-auth";
 import { useCurrentUser } from "./lib/useCurrentUser";
 import { useDebouncedValue } from "./lib/useDebouncedValue";
+import { useStorefrontCatalog } from "./lib/useStorefrontCatalog";
 import { useLanguage } from "./lib/language";
 import {
   belongsToCatalogSection,
   CATALOG_SECTION_DETAILS,
-  shuffleProducts,
+  matchesCatalogSearch,
 } from "./lib/catalog";
 import {
   EMPTY_PRODUCT_FILTERS,
@@ -36,9 +39,7 @@ export default function HomePage() {
   const { language, setLanguage, text } = useLanguage();
   const { user: currentUser, refresh: refreshUser } = useCurrentUser();
   const deliveryEstimate = useDeliveryEstimate(Boolean(currentUser && currentUser.role !== "admin" && currentUser.role !== "staff"));
-  const [products, setProducts] = useState<Product[]>([]);
-  const [isLoadingProducts, setIsLoadingProducts] = useState(true);
-  const [productLoadError, setProductLoadError] = useState("");
+  const { products, loading: isLoadingProducts, error: productLoadError, reload: reloadCatalog } = useStorefrontCatalog();
   const [filters, setFilters] = useState<ProductFilterState>({
     ...EMPTY_PRODUCT_FILTERS,
   });
@@ -46,68 +47,6 @@ export default function HomePage() {
 
   const [wishlist, setWishlist] = useState<number[]>([]);
   const [cart, setCart] = useState<number[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadProducts() {
-      setIsLoadingProducts(true);
-      setProductLoadError("");
-      const searchTerm = debouncedSearch.trim();
-
-      try {
-        const loaded: Product[] = [];
-        for (let offset = 0; offset < 1_000; offset += 100) {
-          const params = new URLSearchParams({
-            limit: "100",
-            offset: String(offset),
-          });
-          if (searchTerm) params.set("q", searchTerm);
-
-          // authHeaders() covers legacy bearer sessions; cookie sessions ride
-          // along automatically and make the API attach wholesale tiers.
-          const response = await fetch(`/api/products?${params.toString()}`, {
-            headers: authHeaders(),
-            cache: "no-store",
-          });
-          const data = (await response.json().catch(() => null)) as
-            | { products?: Product[]; error?: string }
-            | null;
-          if (!response.ok) {
-            throw new Error(
-              data?.error ?? "Unable to load the product catalogue."
-            );
-          }
-
-          const page = data?.products ?? [];
-          loaded.push(...page);
-          // Search is applied to the full filtered set by the API and is
-          // returned in one response. Normal browsing uses 100-row pages.
-          if (searchTerm || page.length < 100) break;
-        }
-
-        if (cancelled) return;
-        const uniqueProducts = [
-          ...new Map(loaded.map((product) => [product.id, product])).values(),
-        ];
-        setProducts(shuffleProducts(uniqueProducts));
-      } catch (error) {
-        if (cancelled) return;
-        setProducts([]);
-        setProductLoadError(
-          error instanceof Error ? error.message : "Unable to load products."
-        );
-      } finally {
-        if (!cancelled) setIsLoadingProducts(false);
-      }
-    }
-
-    void loadProducts();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [debouncedSearch]);
 
   useEffect(() => {
     async function loadCustomerLists() {
@@ -177,28 +116,29 @@ export default function HomePage() {
   const compactSignedInHomepage = Boolean(currentUser && currentUser.role !== "admin" && currentUser.role !== "staff");
   const brands = useMemo(
     () =>
-      Array.from(new Set(products.map((product) => product.brand))).sort(
-        (left, right) => left.localeCompare(right)
-      ),
+      catalogBrands(products),
     [products]
   );
   const categories = useMemo(
     () =>
-      Array.from(new Set(products.map((product) => product.category))).sort(
+      Array.from(new Set(products.map((product) => catalogCategory(product.category)))).sort(
         (left, right) => left.localeCompare(right)
       ),
     [products]
   );
   const visibleProducts = useMemo(
-    () => filterAndSortProducts(products, filters),
-    [products, filters]
+    () => filterAndSortProducts(
+      debouncedSearch.trim() ? products.filter((product) => matchesCatalogSearch(product, debouncedSearch)) : products,
+      filters,
+    ),
+    [products, filters, debouncedSearch]
   );
   const searchSuggestions = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return [];
     return products
       .filter((product) =>
-        [product.name, product.brand, product.category, product.sourceSheet]
+        [product.name, product.brand, product.category, product.sourceSheet, product.fullSpecs.modelNumber]
           .filter(Boolean)
           .some((value) => String(value).toLowerCase().includes(query))
       )
@@ -210,24 +150,18 @@ export default function HomePage() {
       .slice(0, 6);
   }, [products, search]);
 
-  // Sections mirror the production workbook tabs. Manual products carry no
-  // sourceSheet and fall back to their product type.
-  const laptopProducts = visibleProducts.filter((product) =>
-    belongsToCatalogSection(product, "Laptops")
-  );
-
-  const accessoryProducts = visibleProducts.filter((product) =>
-    belongsToCatalogSection(product, "Accessories")
-  );
-
-  const pcPartProducts = visibleProducts.filter((product) =>
-    belongsToCatalogSection(product, "PC Parts")
-  );
+  const resultCount = useMemo(() => groupProductVariants(visibleProducts).length, [visibleProducts]);
+  const { laptopProducts, accessoryProducts, pcPartProducts } = useMemo(() => ({
+    laptopProducts: visibleProducts.filter((product) => belongsToCatalogSection(product, "Laptops")),
+    accessoryProducts: visibleProducts.filter((product) => belongsToCatalogSection(product, "Accessories")),
+    pcPartProducts: visibleProducts.filter((product) => belongsToCatalogSection(product, "PC Parts")),
+  }), [visibleProducts]);
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });
     clearStoredAuth();
     await refreshUser();
+    reloadCatalog();
     setWishlist([]);
     setCart([]);
   }
@@ -266,7 +200,7 @@ export default function HomePage() {
         categories={categories}
         grades={availableProductGrades(products)}
         filters={filters}
-        resultCount={groupProductVariants(visibleProducts).length}
+        resultCount={resultCount}
         onChange={setFilters}
       />
 
@@ -301,7 +235,7 @@ export default function HomePage() {
       </div>
 
       <div id="accessories">
-        <ProductSection
+        {!isLoadingProducts && <ProductSection
           title={text("Accessories")}
           animationKey={JSON.stringify(filters)}
           products={accessoryProducts}
@@ -311,11 +245,11 @@ export default function HomePage() {
           deliveryEstimate={deliveryEstimate}
           itemsPerPage={compactSignedInHomepage ? 4 : undefined}
           showPagination={!compactSignedInHomepage}
-        />
+        />}
       </div>
 
       <div id="pc-parts">
-        <ProductSection
+        {!isLoadingProducts && <ProductSection
           title={text("PC Parts")}
           animationKey={JSON.stringify(filters)}
           products={pcPartProducts}
@@ -325,7 +259,7 @@ export default function HomePage() {
           deliveryEstimate={deliveryEstimate}
           itemsPerPage={compactSignedInHomepage ? 4 : undefined}
           showPagination={!compactSignedInHomepage}
-        />
+        />}
         <section className="mx-auto max-w-7xl px-3 pb-5 sm:px-5 sm:pb-10">
           <div className="flex flex-col items-start justify-between gap-3 rounded-2xl bg-zinc-950 p-4 text-white sm:gap-5 sm:rounded-[2rem] sm:p-8 md:flex-row md:items-center">
             <div>

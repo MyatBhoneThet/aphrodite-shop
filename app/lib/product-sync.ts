@@ -14,6 +14,7 @@ import {
   linkLaptopPoolAliases,
   selectPendingLaptopSheetUnits,
   previewStockCorrections,
+  syncSheetB2bPrices,
   syncSheetWholesale,
   upsertProductionProducts,
   type StockCorrectionPlan,
@@ -51,17 +52,19 @@ async function planSync(sheet: SheetSnapshot) {
   let stockCorrections: StockCorrectionPlan | null = null;
   try {
     stockCorrections = await previewStockCorrections(sheet.products);
-    const laptops = sheet.products.filter(product => product.sourceSheet === "Laptops");
-    if (laptops.length > 0 && laptops.every(product => product.unitInventory)) {
-      // The intentional switch from model totals to individually identified
-      // units replaces the old laptop catalogue, even above the bulk-delete
-      // threshold. Retain that guard for missing rows in the new layout.
-      const superseded = stockCorrections.heldBack.filter(item =>
-        (item.sourceSheet === "Laptops" || item.sourceSheet === "Laptops1") &&
-        !item.sourceKey.startsWith("production:laptops:pool:")
-      );
-      stockCorrections.removedFromSheet.push(...superseded);
-      stockCorrections.heldBack = stockCorrections.heldBack.filter(item => !superseded.includes(item));
+    for (const sheetName of ["Laptops", "Accessories", "PC Parts"] as const) {
+      const laptops = sheet.products.filter(product => product.sourceSheet === sheetName);
+      if (laptops.length > 0 && laptops.every(product => product.unitInventory)) {
+        // The intentional switch from model totals to individually identified
+        // units replaces the old laptop catalogue, even above the bulk-delete
+        // threshold. Retain that guard for missing rows in the new layout.
+        const superseded = stockCorrections.heldBack.filter(item =>
+          (item.sourceSheet === sheetName || item.sourceSheet === `${sheetName}1`) &&
+          !item.sourceKey.startsWith(`production:${sheetName.toLowerCase().replace(/\s+/g, "-")}:pool:`)
+        );
+        stockCorrections.removedFromSheet.push(...superseded);
+        stockCorrections.heldBack = stockCorrections.heldBack.filter(item => !superseded.includes(item));
+      }
     }
   } catch (previewError) {
     console.error("[product-sync] stock correction preview failed", {
@@ -78,7 +81,6 @@ async function planSync(sheet: SheetSnapshot) {
 /** Saves one sheet snapshot to the database. The caller holds the sheet stock lock. */
 async function applySheetSnapshot(sheet: SheetSnapshot) {
   const { products, skippedRows, summary } = sheet;
-  const { stockCorrections, warnings } = await planSync(sheet);
 
   let syncedProducts: Awaited<ReturnType<typeof upsertProductionProducts>>;
   let wholesale: Awaited<ReturnType<typeof syncSheetWholesale>> | null = null;
@@ -98,7 +100,14 @@ async function applySheetSnapshot(sheet: SheetSnapshot) {
         }))
       );
     }
+    const b2bPrices = products.flatMap(({ sourceKey, sheetB2bPrice }) =>
+      sheetB2bPrice === undefined ? [] : [{ source_key: sourceKey, unit_price: sheetB2bPrice }]
+    );
+    if (b2bPrices.length) await syncSheetB2bPrices(b2bPrices);
   } catch (syncError) {
+    if (syncError instanceof Error && syncError.message.includes("canceling statement due to statement timeout")) {
+      throw serviceUnavailable("The database timed out while saving inventory. Run Sync Products again.");
+    }
     if (
       syncError instanceof Error &&
       syncError.message.trim().toLowerCase() === "unauthorized"
@@ -113,6 +122,7 @@ async function applySheetSnapshot(sheet: SheetSnapshot) {
 
   // Stock above the sheet was already capped inside the upsert; products
   // deleted from the sheet are taken off the website here.
+  const { stockCorrections, warnings } = await planSync(sheet);
   if (stockCorrections) {
     await archiveRemovedProducts(stockCorrections.removedFromSheet);
   }
@@ -140,7 +150,7 @@ async function applySheetSnapshot(sheet: SheetSnapshot) {
 /** The admin buttons. A dry run reads only; a real sync waits its turn with stock writes. */
 export async function runProductSync({ dryRun }: { dryRun: boolean }) {
   if (dryRun) {
-    const sheet = await fetchProductsSheet();
+    const sheet = await fetchProductsSheet(undefined, { includeImages: true, dryRun: true });
     const { stockCorrections, warnings } = await planSync(sheet);
     return {
       dryRun: true as const,
@@ -149,7 +159,7 @@ export async function runProductSync({ dryRun }: { dryRun: boolean }) {
       summary: sheet.summary,
       warnings,
       stockCorrections,
-      preview: sheet.products.slice(0, 25),
+      preview: sheet.products.slice(0, 25).map(product => ({ ...product, sheetB2bPrice: undefined })),
     };
   }
 
@@ -158,7 +168,7 @@ export async function runProductSync({ dryRun }: { dryRun: boolean }) {
 
 /** Reads the sheet and saves it. The caller holds the sheet stock lock. */
 async function syncSheetNow() {
-  const sheet = await fetchProductsSheet();
+  const sheet = await fetchProductsSheet(undefined, { includeImages: true });
   const report = await applySheetSnapshot(sheet);
   // The automatic sync can skip this sheet: it is saved now.
   rememberSavedSheet(sheet, report.count);
@@ -177,7 +187,7 @@ export async function addProductThroughSheet(input: SheetProductInput) {
     try {
       const { sheet } = await syncSheetNow();
       const product = sheet.products.find(
-        (item) => item.sourceSheet === added.sheet && item.sourceRows.includes(added.row)
+        (item) => item.sourceSheet === added.sheet && item.rowQuantities.some(row => !row.tab && row.row === added.row)
       );
       if (!product) throw new Error("the new row was not found after the sync");
       return { ...added, sourceKey: product.sourceKey };
@@ -283,7 +293,7 @@ export async function runAutomaticProductSync(): Promise<AutoSyncStatus> {
 
   try {
     await withSheetStockLock(async () => {
-      const sheet = await fetchProductsSheet();
+      const sheet = await fetchProductsSheet(undefined, { includeImages: true });
 
       if (sheetFingerprint(sheet) === state.fingerprint) {
         const pending = await selectPendingLaptopSheetUnits();

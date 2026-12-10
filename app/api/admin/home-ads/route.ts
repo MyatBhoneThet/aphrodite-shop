@@ -1,9 +1,10 @@
+import { readMultipartForm } from "@/app/lib/request";
 import { NextResponse, type NextRequest } from "next/server";
 import { recordAdminAction } from "@/app/lib/admin-audit";
 import { authenticate } from "@/app/lib/backend";
 import { badRequest, handleRouteError } from "@/app/lib/errors";
 import { isHomepageAdPlacement } from "@/app/lib/homepage-ads";
-import { adImagePath, assertAdImage } from "@/app/lib/homepage-ad-image";
+import { adImagePath, assertAdImage, MAX_AD_IMAGE_BYTES } from "@/app/lib/homepage-ad-image";
 import {
   deleteHomepageAdObject,
   insertHomepageAd,
@@ -25,7 +26,7 @@ function safeHref(value: FormDataEntryValue | null) {
 export async function GET(request: NextRequest) {
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "ads");
     return NextResponse.json({ ads: await selectHomepageAds(true) });
   } catch (error) {
     return handleRouteError("admin.home-ads.list", error);
@@ -37,8 +38,8 @@ export async function POST(request: NextRequest) {
   let uploadedPathMy: string | null = null;
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
-    const form = await request.formData();
+    requireBackoffice(user, "ads");
+    const form = await readMultipartForm(request, 2 * MAX_AD_IMAGE_BYTES);
     const file = form.get("file");
     assertAdImage(file, "Advertisement");
     // Optional: the same banner with Burmese words, shown to Burmese visitors.

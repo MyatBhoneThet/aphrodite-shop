@@ -71,7 +71,7 @@ describe("grouping versions of one model", () => {
     ])).toHaveLength(2);
   });
 
-  it("keeps prices for different grades on separate cards even within a spec variant group", () => {
+  it("keeps the distinct prices of each purchasable option in a spec variant group", () => {
     const regular = laptop(14, { price: 3_750_000, fullSpecs: {
       condition: "Brand New", variant: { group: GROUP, model: "Dell Latitude 3420", label: "256 GB SSD" },
     } });
@@ -79,8 +79,12 @@ describe("grouping versions of one model", () => {
       condition: "Brand New (Clearnace Sales)", variant: { group: GROUP, model: "Dell Latitude 3420", label: "512 GB SSD" },
     } });
 
-    expect(groupProductVariants([regular, clearance]).map(({ product }) => product.price))
-      .toEqual([3_750_000, 3_000_000]);
+    const groups = groupProductVariants([regular, clearance]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].options).toMatchObject([
+      { id: regular.id, price: 3_750_000 },
+      { id: clearance.id, price: 3_000_000 },
+    ]);
   });
 
   it("shows one card for all versions, linking to the first in stock", () => {

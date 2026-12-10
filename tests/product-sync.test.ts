@@ -17,6 +17,7 @@ vi.mock("../app/lib/supabase", async (importOriginal) => {
     previewStockCorrections: vi.fn(),
     upsertProductionProducts: vi.fn(),
     syncSheetWholesale: vi.fn(),
+    syncSheetB2bPrices: vi.fn(),
     archiveRemovedProducts: vi.fn(),
     selectPendingLaptopSheetUnits: vi.fn(),
   };
@@ -35,6 +36,7 @@ import {
   archiveRemovedProducts,
   previewStockCorrections,
   syncSheetWholesale,
+  syncSheetB2bPrices,
   selectPendingLaptopSheetUnits,
   upsertProductionProducts,
 } from "../app/lib/supabase";
@@ -60,6 +62,7 @@ beforeEach(() => {
   vi.mocked(archiveRemovedProducts).mockReset().mockResolvedValue(undefined as never);
   vi.mocked(selectPendingLaptopSheetUnits).mockReset().mockResolvedValue([]);
   vi.mocked(writePendingLaptopUnits).mockReset().mockResolvedValue(undefined);
+  vi.mocked(syncSheetB2bPrices).mockReset().mockResolvedValue(undefined);
 });
 
 describe("automatic sync", () => {
@@ -109,6 +112,22 @@ describe("automatic sync", () => {
 
     expect(status.lastResult).toBe("synced");
     expect(upsertProductionProducts).toHaveBeenCalledTimes(2);
+  });
+
+  it("syncs a B2B price change and clears it when the cell becomes blank", async () => {
+    const values = sheet(2) as Awaited<ReturnType<typeof fetchProductsSheet>>;
+    values.products[0].sheetB2bPrice = 42_000;
+    vi.mocked(fetchProductsSheet).mockResolvedValue(values);
+    expect((await runAutomaticProductSync()).lastResult).toBe("synced");
+    expect(syncSheetB2bPrices).toHaveBeenLastCalledWith([{ source_key: values.products[0].sourceKey, unit_price: 42_000 }]);
+
+    values.products[0].sheetB2bPrice = null;
+    expect((await runAutomaticProductSync()).lastResult).toBe("synced");
+    expect(syncSheetB2bPrices).toHaveBeenLastCalledWith([{ source_key: values.products[0].sourceKey, unit_price: null }]);
+
+    delete values.products[0].sheetB2bPrice;
+    expect((await runAutomaticProductSync()).lastResult).toBe("synced");
+    expect(syncSheetB2bPrices).toHaveBeenCalledTimes(2);
   });
 
   it("reports a failure and retries the same sheet on the next check", async () => {

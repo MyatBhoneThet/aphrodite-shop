@@ -24,13 +24,14 @@ export type DeliveryPin = MapPoint & {
   captured_at: string;
 };
 
-export default function DeliveryPinPicker({ value, onChange, onPinPlaced, addressLookupStatus, showDeliveryEstimate = false, preview = false }: {
+export default function DeliveryPinPicker({ value, onChange, onPinPlaced, addressLookupStatus, showDeliveryEstimate = false, preview = false, addressBook = false }: {
   value: DeliveryPin | null;
   onChange: (pin: DeliveryPin | null) => void;
   onPinPlaced?: (pin: DeliveryPin) => void | Promise<void>;
   addressLookupStatus?: string;
   showDeliveryEstimate?: boolean;
   preview?: boolean;
+  addressBook?: boolean;
 }) {
   const { text, t } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -49,7 +50,6 @@ export default function DeliveryPinPicker({ value, onChange, onPinPlaced, addres
     onChange(null);
     const next = { ...point, accuracy_m: accuracy, captured_at: new Date().toISOString() };
     setCandidate(next);
-    void onPinPlaced?.(next);
     setLatitude(point.latitude.toFixed(6));
     setLongitude(point.longitude.toFixed(6));
     setMessage(isApproximatelyInYangon(point.latitude, point.longitude)
@@ -88,14 +88,14 @@ export default function DeliveryPinPicker({ value, onChange, onPinPlaced, addres
     setLatitude("");
     setLongitude("");
     onChange(null);
-    setMessage(text("Pin removed. No coordinates will be attached to this order."));
+    setMessage(text("Delivery pin removed."));
   }
 
   const inside = candidate && isApproximatelyInYangon(candidate.latitude, candidate.longitude);
 
   return (
     <fieldset className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-zinc-950">
-      <legend className="px-1 text-sm font-bold">{text("Pin the delivery entrance")}</legend>
+      <legend className="px-1 text-sm font-bold">{text("Delivery pin (optional)")}</legend>
       <p className="text-sm leading-6 text-zinc-600">{text("Place the pin at the recipient\u2019s Yangon address, not necessarily your current location. GPS access is optional. A pin helps the courier but does not verify identity.")}</p>
       {preview && <p className="mt-2 text-sm font-semibold">{text("Practice map only: nothing is saved. Confirm your actual delivery pin again at checkout.")}</p>}
       {!open ? (
@@ -110,6 +110,12 @@ export default function DeliveryPinPicker({ value, onChange, onPinPlaced, addres
           {candidate && <div className="rounded-xl border border-blue-200 bg-white p-3">
             <p className="text-sm font-semibold text-blue-900">✓ Pin selected</p>
             <p className="mt-1 text-xs leading-5">{candidate.latitude.toFixed(6)}, {candidate.longitude.toFixed(6)}. {candidate.accuracy_m == null ? text("Manually selected; accuracy is not verified.") : t("location.pinAccuracy", { meters: Math.round(candidate.accuracy_m) })}</p>
+            {inside && onPinPlaced && (
+              <div className="mt-3">
+                <p className="text-xs leading-5 text-zinc-600">{text("Address lookup sends the pin coordinates to OpenStreetMap. You can also type the address yourself.")}</p>
+                <button type="button" onClick={() => void onPinPlaced(candidate)} className="mt-2 rounded-full border bg-white px-3 py-2 text-xs font-semibold">{text("Look up address from pin")}</button>
+              </div>
+            )}
             {addressLookupStatus && <p role="status" className="mt-2 text-xs font-semibold leading-5 text-blue-800">{addressLookupStatus}</p>}
             {showDeliveryEstimate && <div className="mt-3">
               <p className="text-xs font-bold text-zinc-700">Delivery estimate after this address is saved:</p>
@@ -121,7 +127,7 @@ export default function DeliveryPinPicker({ value, onChange, onPinPlaced, addres
               onChange(candidate);
               setMessage(preview
                 ? text("Practice pin confirmed. Nothing was saved to your account.")
-                : text("Delivery pin confirmed. Review the autofilled address fields above and add your house details."));
+                : text("Delivery pin confirmed. Review the recipient’s address and house details above."));
             }
           }} className="w-full rounded-full bg-blue-700 px-4 py-3 text-sm font-bold text-white disabled:bg-zinc-400">{preview ? text("Confirm practice pin") : text("Confirm this delivery pin")}</button>
           <details className="rounded-xl border bg-white p-3 text-sm">
@@ -140,7 +146,11 @@ export default function DeliveryPinPicker({ value, onChange, onPinPlaced, addres
               choosePoint({ latitude: lat, longitude: lng });
             }}>{text("Apply coordinates")}</button>
           </details>
-          <p className="text-xs leading-5 text-zinc-600">{preview ? text("This practice pin stays in this page only.") : text("Confirming the pin gives permission to attach it to the order you place and share it with authorised store staff for delivery. It is not saved until you place the order.")}</p>
+          <p className="text-xs leading-5 text-zinc-600">{preview
+            ? text("This practice pin stays in this page only.")
+            : addressBook
+              ? text("Saving this address stores the confirmed pin in your account.")
+              : text("If you confirm a pin, authorised store staff can use it to deliver this order. Saving the address also stores the pin in your account.")}</p>
           {candidate && <button type="button" onClick={clearPin} className="rounded-full border bg-white px-4 py-2 text-sm font-semibold">{text("Remove pin")}</button>}
           {value && <p className="rounded-lg bg-green-100 p-3 text-sm font-semibold text-green-900">{text("\u2713 Pin confirmed")}</p>}
         </div>

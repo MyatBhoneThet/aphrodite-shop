@@ -1,10 +1,13 @@
 "use client";
 
+import { catalogCategory, catalogBrands } from "../lib/product-filters";
+
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { Product, UserRole } from "../data/products";
 import {
   CATALOG_SECTION_DETAILS,
+  matchesCatalogSearch,
   type CatalogSection,
 } from "../lib/catalog";
 import { authHeaders, clearStoredAuth } from "../lib/client-auth";
@@ -14,6 +17,7 @@ import {
   type ProductFilterState,
 } from "../lib/product-filters";
 import { useCurrentUser } from "../lib/useCurrentUser";
+import { useStorefrontCatalog } from "../lib/useStorefrontCatalog";
 import ChatbotButton from "./ChatbotButton";
 import BackToTopButton from "./BackToTopButton";
 import Navbar from "./Navbar";
@@ -29,17 +33,9 @@ type Props = {
   section: CatalogSection;
 };
 
-function matchesSearch(product: Product, search: string) {
-  const query = search.trim().toLowerCase();
-  if (!query) return true;
-
-  return [product.name, product.brand, product.category]
-    .some((value) => value.toLowerCase().includes(query));
-}
-
 export default function CategoryCatalogPage({ section }: Props) {
   const details = CATALOG_SECTION_DETAILS[section];
-  const [products, setProducts] = useState<Product[]>([]);
+  const { products, loading: isLoading, error, reload: reloadCatalog } = useStorefrontCatalog(section);
   const [search, setSearch] = useState("");
   // Shared with every other page, and remembered between visits.
   const { language, setLanguage, t } = useLanguage();
@@ -58,71 +54,10 @@ export default function CategoryCatalogPage({ section }: Props) {
   const [filters, setFilters] = useState<ProductFilterState>({
     ...EMPTY_PRODUCT_FILTERS,
   });
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState("");
   const [wishlist, setWishlist] = useState<number[]>([]);
   const [cart, setCart] = useState<number[]>([]);
   const { user: currentUser, refresh: refreshUser } = useCurrentUser();
   const deliveryEstimate = useDeliveryEstimate(Boolean(currentUser && currentUser.role !== "admin" && currentUser.role !== "staff"));
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadProducts() {
-      setIsLoading(true);
-      setError("");
-
-      try {
-        const loaded: Product[] = [];
-
-        for (let offset = 0; offset < 1_000; offset += 100) {
-          const params = new URLSearchParams({
-            sourceSheet: section,
-            limit: "100",
-            offset: String(offset),
-          });
-          const response = await fetch(`/api/products?${params.toString()}`, {
-            headers: authHeaders(),
-            cache: "no-store",
-          });
-          const data = (await response.json().catch(() => null)) as
-            | { products?: Product[]; error?: string }
-            | null;
-
-          if (!response.ok) {
-            throw new Error(
-              data?.error ?? `Unable to load the ${details.title} catalogue.`
-            );
-          }
-
-          const page = data?.products ?? [];
-          loaded.push(...page);
-          if (page.length < 100) break;
-        }
-
-        if (!cancelled) {
-          setProducts([
-            ...new Map(loaded.map((product) => [product.id, product])).values(),
-          ]);
-        }
-      } catch (loadError) {
-        if (!cancelled) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : `Unable to load the ${details.title} catalogue.`
-          );
-        }
-      } finally {
-        if (!cancelled) setIsLoading(false);
-      }
-    }
-
-    void loadProducts();
-    return () => {
-      cancelled = true;
-    };
-  }, [details.title, section]);
 
   useEffect(() => {
     async function loadCustomerLists() {
@@ -164,7 +99,7 @@ export default function CategoryCatalogPage({ section }: Props) {
   }, [currentUser]);
 
   const searchedProducts = useMemo(
-    () => products.filter((product) => matchesSearch(product, search)),
+    () => products.filter((product) => matchesCatalogSearch(product, search)),
     [products, search]
   );
   const visibleProducts = useMemo(
@@ -186,28 +121,26 @@ export default function CategoryCatalogPage({ section }: Props) {
     }
     return { promotionProducts, regularProducts };
   }, [visibleProducts, promotionTime]);
-  const resultCount = groupProductVariants(visibleProducts).length;
+  const resultCount = useMemo(() => groupProductVariants(visibleProducts).length, [visibleProducts]);
   const sectionKey = `${section}-${search}-${JSON.stringify(filters)}`;
 
   const brands = useMemo(
     () =>
-      Array.from(new Set(products.map((product) => product.brand))).sort(
-        (left, right) => left.localeCompare(right)
-      ),
+      catalogBrands(products),
     [products]
   );
   const categories = useMemo(
     () =>
-      Array.from(new Set(products.map((product) => product.category))).sort(
+      Array.from(new Set(products.map((product) => catalogCategory(product.category)))).sort(
         (left, right) => left.localeCompare(right)
       ),
     [products]
   );
   const searchSuggestions = useMemo(
-    () =>
-      groupProductVariants(products.filter((product) => matchesSearch(product, search)))
-        .slice(0, 6).map(group => group.product),
-    [products, search]
+    () => search.trim()
+      ? groupProductVariants(searchedProducts).slice(0, 6).map(group => group.product)
+      : [],
+    [searchedProducts, search]
   );
   const userRole: UserRole = currentUser?.role ?? "normal";
 
@@ -215,6 +148,7 @@ export default function CategoryCatalogPage({ section }: Props) {
     await fetch("/api/auth/logout", { method: "POST" });
     clearStoredAuth();
     await refreshUser();
+    reloadCatalog();
     setWishlist([]);
     setCart([]);
   }

@@ -166,3 +166,11 @@ describe("Find my laptop quiz", () => {
     expect(result.consideredCount).toBe(3);
   });
 });
+
+
+it("does not invent graphics evidence when the sheet omits graphics", () => {
+  const unknown=laptop({id:90,name:"Zenbook 14",fullSpecs:{processor:"Core i7-1260P",ram:"16GB",storage:"512GB SSD",display:"14 OLED"}});
+  const result=recommendLaptops([unknown,{...gamingRig,price:3000000}],{budgetMin:2000000,budgetMax:4000000,use:"gaming",screen:"any"});
+  expect(result.picks[0].product.id).toBe(gamingRig.id);
+  expect(result.picks.find(p=>p.product.id===90)?.reasons.join(" ")).not.toContain("graphics in the model name");
+});

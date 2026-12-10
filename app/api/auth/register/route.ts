@@ -1,13 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { registerUser } from "@/app/lib/supabase";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { firstIssueMessage, registerInputSchema } from "@/app/lib/validation";
 import { readJsonBody } from "@/app/lib/request";
 
 export async function POST(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "register");
+  const allowed = await checkSharedRateLimit(request, "register");
 
-  if (!rateLimit.allowed) {
+  if (!allowed) {
     return NextResponse.json(
       { error: "Too many registration attempts. Please try again later." },
       { status: 429 }

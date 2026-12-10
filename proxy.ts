@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { ADMIN_SESSION_COOKIE } from "./app/lib/admin-session";
 import { USER_SESSION_COOKIE } from "./app/lib/user-session";
+import { SESSION_REFRESH_COOKIE } from "./app/lib/session-cookies";
 
 // Next.js 16 renamed `middleware.ts` to `proxy.ts` (functionality unchanged).
 //
@@ -22,7 +23,7 @@ export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const hasAdminSession =
     request.cookies.has(ADMIN_SESSION_COOKIE) ||
-    request.cookies.has(USER_SESSION_COOKIE);
+    request.cookies.has(USER_SESSION_COOKIE) || request.cookies.has(SESSION_REFRESH_COOKIE);
 
   if (pathname === "/admin/login") {
     // Always leave the login page reachable. Cookie presence is only an

@@ -1,8 +1,9 @@
+import { readMultipartForm } from "@/app/lib/request";
 import { NextResponse, type NextRequest } from "next/server";
 import { recordAdminAction } from "@/app/lib/admin-audit";
 import { authenticate } from "@/app/lib/backend";
 import { handleRouteError, notFound } from "@/app/lib/errors";
-import { adImagePath, assertAdImage } from "@/app/lib/homepage-ad-image";
+import { adImagePath, assertAdImage, MAX_AD_IMAGE_BYTES } from "@/app/lib/homepage-ad-image";
 import {
   deleteHomepageAdObject,
   requireBackoffice,
@@ -22,12 +23,12 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
   let uploadedPath: string | null = null;
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "ads");
     const { id } = await context.params;
     const existing = (await selectHomepageAds(true)).find((ad) => ad.id === id);
     if (!existing) throw notFound("Advertisement not found.");
 
-    const file = (await request.formData()).get("file");
+    const file = (await readMultipartForm(request, MAX_AD_IMAGE_BYTES)).get("file");
     assertAdImage(file, "Burmese banner");
 
     uploadedPath = adImagePath(file, "-my");
@@ -49,7 +50,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 export async function DELETE(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "ads");
     const { id } = await context.params;
     const existing = (await selectHomepageAds(true)).find((ad) => ad.id === id);
     if (!existing) throw notFound("Advertisement not found.");

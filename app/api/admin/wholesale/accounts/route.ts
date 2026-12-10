@@ -20,6 +20,8 @@ export async function GET(request: NextRequest) {
         role: profile.role,
         wholesale_status: profile.wholesale_status,
         price_list_id: profile.price_list_id,
+        business_name: profile.business_name,
+        business_verified_at: profile.business_verified_at,
         created_at: profile.created_at,
       })),
     });

@@ -1,9 +1,11 @@
-export type UserRole = "normal" | "wholesale" | "staff" | "admin";
+export type UserRole = "normal" | "wholesale" | "b2b" | "staff" | "admin";
 
 export type ProductType = "laptop" | "accessory";
 
 export type Product = {
   id: number;
+  /** Server-computed display grouping for compact catalogue responses. */
+  listingKey?: string;
   name: string;
   type: ProductType;
   /** Production workbook tab this product was synced from
@@ -12,6 +14,8 @@ export type Product = {
   category: string;
   brand: string;
   price: number;
+  /** Effective price for an eligible B2B viewer, including retail fallback. */
+  customerPrice?: number;
   /** Legacy single wholesale price. No longer used for pricing (quantity
    *  tiers are authoritative) and never sent to non-admin clients. */
   wholesalePrice?: number;
@@ -31,6 +35,8 @@ export type Product = {
     detail?: string;
   };
   fullSpecs: {
+    modelNumber?: string;
+    comingSoon?: boolean;
     deliveryStockLocations?: { status: string; quantity: number }[];
     [key: string]: unknown;
     processor?: string;
@@ -48,3 +54,11 @@ export type Product = {
     detail?: string;
   };
 };
+
+export function isComingSoonProduct(product: Pick<Product, "stock" | "fullSpecs">) {
+  return product.stock === "Out of Stock" && product.fullSpecs.comingSoon === true;
+}
+
+export function isStorefrontProductAvailable(product: Pick<Product, "stock" | "fullSpecs">) {
+  return !product.fullSpecs.archived && (product.stock === "In Stock" || isComingSoonProduct(product));
+}

@@ -4,7 +4,7 @@ import {
   changeCustomerPassword,
 } from "@/app/lib/backend";
 import { handleRouteError } from "@/app/lib/errors";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { readJsonBody } from "@/app/lib/request";
 import {
   firstIssueMessage,
@@ -12,17 +12,14 @@ import {
 } from "@/app/lib/validation";
 
 export async function PATCH(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "login");
-
-  if (!rateLimit.allowed) {
-    return NextResponse.json(
-      { error: "Too many password attempts. Please try again later." },
-      { status: 429 }
-    );
-  }
-
   try {
     const user = await authenticate(request);
+    if (!await checkSharedRateLimit(request, "change-password", { identity: user.id, limit: 8 })) {
+      return NextResponse.json(
+        { error: "Too many password attempts. Please try again later." },
+        { status: 429 }
+      );
+    }
     const parsed = passwordChangeSchema.safeParse(await readJsonBody(request));
 
     if (!parsed.success) {

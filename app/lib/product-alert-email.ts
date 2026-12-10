@@ -3,9 +3,11 @@ import { publicSiteUrl, sendMail, type MailContent } from "./mailer";
 import { notifyProductAlert, type ProductAlertNotice } from "./notifications";
 import { evaluateAlert, type ProductAlert } from "./product-alerts";
 import { activePromotion, discountPercent, effectiveProductPrice } from "./promotions";
+import { isB2bApproved, withB2bPrice } from "./b2b-pricing";
 import {
   mapProductRow,
   selectAllProductAlerts,
+  selectB2bPrices,
   updateProductAlertBaseline,
   type ProductAlertRow,
 } from "./supabase";
@@ -129,10 +131,11 @@ function stockAlertContent(product: Product, env: NodeJS.ProcessEnv): MailConten
  * of those got through, so a customer is never told twice and never missed
  * just because email is not set up.
  */
-async function deliverAlert(row: ProductAlertRow, forceCurrentPromotion = false) {
+async function deliverAlert(row: ProductAlertRow, b2bPrices: Map<number, number>, forceCurrentPromotion = false) {
   if (!row.products) return false;
 
-  const product = mapProductRow(row.products);
+  const b2bPrice = isB2bApproved(row.profiles) ? b2bPrices.get(row.product_id) ?? null : undefined;
+  const product = withB2bPrice(mapProductRow(row.products), b2bPrice);
   const alert = alertFromRow(row);
   const currentPrice = effectiveProductPrice(product);
   const isCurrentPromotion = Boolean(activePromotion(product.price, product.fullSpecs?.promotion));
@@ -184,14 +187,20 @@ async function deliverAlert(row: ProductAlertRow, forceCurrentPromotion = false)
   return false;
 }
 
+function alertB2bPrices(rows: ProductAlertRow[]) {
+  const productIds = rows.filter(row => isB2bApproved(row.profiles)).map(row => row.product_id);
+  return productIds.length > 0 ? selectB2bPrices(productIds) : new Map<number, number>();
+}
+
 /** Sends any alerts triggered by a catalogue change, then advances their
  * baselines to prevent duplicate messages on the next synchronization. */
 export async function sendTriggeredProductAlertEmails(productIds?: number[]) {
   try {
     const rows = await selectAllProductAlerts(productIds);
+    const b2bPrices = await alertB2bPrices(rows);
     let sent = 0;
     for (const row of rows) {
-      if (await deliverAlert(row)) sent += 1;
+      if (await deliverAlert(row, b2bPrices)) sent += 1;
     }
     return sent;
   } catch (error) {
@@ -214,7 +223,7 @@ export async function notifySubscribedProductAlert(
     const row = rows.find(
       (candidate) => candidate.user_id === userId && candidate.kind === kind
     );
-    if (row) await deliverAlert(row, true);
+    if (row) await deliverAlert(row, await alertB2bPrices([row]), true);
   } catch (error) {
     console.error("[product-alerts] subscription email could not run", {
       user_id: userId,

@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 export async function GET(request: NextRequest) {
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "sync");
 
     return NextResponse.json({ automatic: autoSyncStatus() });
   } catch (error) {
@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "sync");
 
     const body = (await readJsonBody(request)) as {
       dryRun?: boolean;

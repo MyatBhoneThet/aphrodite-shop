@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { authHeaders } from "../lib/client-auth";
 import { formatDateTime } from "../lib/format";
 import { useDebouncedValue } from "../lib/useDebouncedValue";
+import { LEGACY_B2B_LIST, SHEET_WHOLESALE_LIST, wholesalePriceListName } from "../lib/wholesale-price-lists";
 import CompanyCard from "./CompanyCard";
 import WholesaleRulesCard from "./WholesaleRulesCard";
 import { confirmAction } from "./confirm";
@@ -61,7 +62,7 @@ async function readError(response: Response) {
   return data?.error ?? "Request failed.";
 }
 
-export default function WholesalePanel() {
+export default function WholesalePanel({ canManage = true }: { canManage?: boolean }) {
   const a = useAdminText();
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [priceLists, setPriceLists] = useState<PriceList[]>([]);
@@ -169,39 +170,39 @@ export default function WholesalePanel() {
           headers: authHeaders(),
           cache: "no-store",
         }),
-        fetch("/api/admin/price-lists", {
+        canManage ? fetch("/api/admin/price-lists", {
           headers: authHeaders(),
           cache: "no-store",
-        }),
+        }) : null,
       ]);
 
       if (!accountsResponse.ok) throw new Error(await readError(accountsResponse));
-      if (!listsResponse.ok) throw new Error(await readError(listsResponse));
+      if (listsResponse && !listsResponse.ok) throw new Error(await readError(listsResponse));
 
       const accountsData = (await accountsResponse.json()) as {
         accounts: Account[];
       };
-      const listsData = (await listsResponse.json()) as {
+      const listsData = (listsResponse ? await listsResponse.json() : {}) as {
         priceLists: PriceList[];
       };
 
       setAccounts(accountsData.accounts ?? []);
-      setPriceLists(listsData.priceLists ?? []);
+      setPriceLists((listsData.priceLists ?? []).filter(list => list.name !== LEGACY_B2B_LIST));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load data.");
     } finally {
       setIsLoading(false);
     }
-  }, [filter, debouncedSearch]);
+  }, [filter, debouncedSearch, canManage]);
 
   useEffect(() => {
     async function loadOnMount() {
       await load();
-      await loadInviteCodes();
+      if (canManage) await loadInviteCodes();
     }
 
     loadOnMount();
-  }, [load, loadInviteCodes]);
+  }, [load, loadInviteCodes, canManage]);
 
   async function loadAudit() {
     const response = await fetch("/api/admin/audit-log?limit=50", {
@@ -276,19 +277,19 @@ export default function WholesalePanel() {
 
   return (
     <section className="mt-6 space-y-6">
-      <WholesaleRulesCard />
-      {businessDraft && <form onSubmit={event => {
+      {canManage && <WholesaleRulesCard />}
+      {canManage && businessDraft && <form onSubmit={event => {
         event.preventDefault();
         if (!businessDraft.verified || saving) return;
         void updateAccount(businessDraft.account, { action: "grant", price_list_id: businessDraft.priceListId || undefined,
           business_name: businessDraft.name, business_review_note: businessDraft.note, business_verified: true });
       }} className="space-y-4 rounded-2xl border border-blue-200 bg-white p-5">
-        <h3 className="text-lg font-bold">{a("Verify B2B business:")} {businessDraft.account.email}</h3>
+        <h3 className="text-lg font-bold">{a("Verify wholesale customer:")} {businessDraft.account.email}</h3>
         <p className="text-sm text-zinc-600">{a("Call the business contact, check the shop/business address and reseller purpose. A shared signup code alone does not qualify a customer.")}</p>
         <fieldset disabled={saving} className="space-y-3">
           <label className="block text-sm font-semibold">{a("Business / shop name")}<input required minLength={2} maxLength={160} value={businessDraft.name} onChange={e => setBusinessDraft({ ...businessDraft, name: e.target.value })} className="mt-1 w-full rounded-xl border p-3" /></label>
           <label className="block text-sm font-semibold">{a("Private verification note")}<textarea required minLength={10} maxLength={500} value={businessDraft.note} onChange={e => setBusinessDraft({ ...businessDraft, note: e.target.value })} className="mt-1 w-full rounded-xl border p-3" placeholder={a("Business contact called, shop/address checked, reseller purpose confirmed. Do not store national ID or bank credentials.")} /></label>
-          <label className="flex gap-3 text-sm"><input type="checkbox" required checked={businessDraft.verified} onChange={e => setBusinessDraft({ ...businessDraft, verified: e.target.checked })} />{a("I completed these business checks and approve B2B pricing.")}</label>
+          <label className="flex gap-3 text-sm"><input type="checkbox" required checked={businessDraft.verified} onChange={e => setBusinessDraft({ ...businessDraft, verified: e.target.checked })} />{a("I completed these business checks and approve wholesale pricing.")}</label>
           <div className="flex gap-3"><button className="rounded-full bg-green-700 px-5 py-2 text-white">{saving ? a("Saving…") : a("Approve business")}</button><button type="button" onClick={() => setBusinessDraft(null)} className="rounded-full border px-5 py-2">{a("Cancel")}</button></div>
         </fieldset>
       </form>}
@@ -302,11 +303,11 @@ export default function WholesalePanel() {
         </div>
       )}
 
-      <div className="rounded-2xl bg-white shadow-sm ring-1 ring-zinc-100">
+      {canManage && <div className="rounded-2xl bg-white shadow-sm ring-1 ring-zinc-100">
         <div className="border-b px-5 py-4">
           <h2 className="font-bold">{a("Wholesale registration codes")}</h2>
           <p className="text-sm text-zinc-500">
-             {a("Give a code to a business customer. They type it on the &ldquo;Business&rdquo; tab of the signup page to create a wholesale account. The full code is shown once, here, and is never stored — so copy it before you leave this page.")} </p>
+             {a("Customers enter the code on the Wholesale signup tab. Copy the full code when it appears.")} </p>
         </div>
 
         <div className="space-y-4 px-5 py-4">
@@ -425,7 +426,7 @@ export default function WholesalePanel() {
             </ul>
           )}
         </div>
-      </div>
+      </div>}
 
       <div className="rounded-2xl bg-white shadow-sm ring-1 ring-zinc-100">
         <div className="flex flex-col gap-4 border-b px-5 py-4 md:flex-row md:items-center md:justify-between">
@@ -472,7 +473,7 @@ export default function WholesalePanel() {
               const chosenList =
                 selectedPriceList[account.id] ??
                 account.price_list_id ??
-                priceLists.find((list) => list.name === "Sheet B2B (MMK)" && list.is_active)?.id ??
+                priceLists.find((list) => list.name === SHEET_WHOLESALE_LIST && list.is_active)?.id ??
                 priceLists.find((list) => list.is_active)?.id ??
                 "";
 
@@ -487,7 +488,7 @@ export default function WholesalePanel() {
                         {account.created_at
                           ? ` · joined ${formatDateTime(account.created_at)}`
                           : ""}
-                        {assignedList ? ` · ${assignedList.name}` : ""}
+                        {assignedList ? ` · ${a(wholesalePriceListName(assignedList.name))}` : ""}
                       </p>
                     </div>
 
@@ -502,13 +503,13 @@ export default function WholesalePanel() {
                         }`}
                       >
                         {status === "approved"
-                          ? account.business_verified_at ? a("Verified B2B") : a("Needs business verification")
+                          ? account.business_verified_at ? a("Verified wholesale") : a("Needs business verification")
                           : status === "suspended"
                           ? a("Wholesale (suspended)")
                           : a("Retail")}
                       </span>
 
-                      {(status === "not_applied" || !account.business_verified_at) && (
+                      {canManage && (status === "not_applied" || !account.business_verified_at) && (
                         <>
                           <select
                             value={chosenList}
@@ -522,7 +523,7 @@ export default function WholesalePanel() {
                           >
                             {priceLists.map((list) => (
                               <option key={list.id} value={list.id} disabled={!list.is_active}>
-                                {a(list.name)}
+                                {a(wholesalePriceListName(list.name))}
                                 {list.is_active ? "" : a(" (inactive)")}
                               </option>
                             ))}
@@ -535,11 +536,11 @@ export default function WholesalePanel() {
                             }
                             className="rounded-full bg-green-600 px-4 py-2 text-xs font-semibold text-white hover:bg-green-700"
                           >
-                             {a("Verify business / grant B2B")} </button>
+                             {a("Verify business / grant wholesale access")} </button>
                         </>
                       )}
 
-                      {status === "approved" && (
+                      {canManage && status === "approved" && (
                         <>
                           <select
                             value={chosenList}
@@ -561,7 +562,7 @@ export default function WholesalePanel() {
                           >
                             {priceLists.map((list) => (
                               <option key={list.id} value={list.id}>
-                                 {a("Price list:")} {a(list.name)}
+                                 {a("Price list:")} {a(wholesalePriceListName(list.name))}
                               </option>
                             ))}
                           </select>
@@ -580,7 +581,7 @@ export default function WholesalePanel() {
                         </>
                       )}
 
-                      {status === "suspended" && (
+                      {canManage && status === "suspended" && (
                         <>
                           <button
                             onClick={() =>
@@ -597,7 +598,7 @@ export default function WholesalePanel() {
                              {a("Revoke")} </button>
                         </>
                       )}
-                      {status !== "not_applied" && (
+                      {canManage && status !== "not_applied" && (
                         <button
                           type="button"
                           aria-expanded={companyOpenId === account.id}
@@ -617,7 +618,7 @@ export default function WholesalePanel() {
         )}
       </div>
 
-      <div className="rounded-2xl bg-white shadow-sm ring-1 ring-zinc-100">
+      {canManage && <div className="rounded-2xl bg-white shadow-sm ring-1 ring-zinc-100">
         <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
           <div>
             <h2 className="font-bold">{a("Audit Trail")}</h2>
@@ -663,7 +664,7 @@ export default function WholesalePanel() {
             )}
           </div>
         )}
-      </div>
+      </div>}
     </section>
   );
 }

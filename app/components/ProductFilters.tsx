@@ -37,7 +37,7 @@ export default function ProductFilters({
     ...(filters.maxPrice ? [{ key: "maxPrice" as const, label: `${text("Maximum price (MMK)")}: ${filters.maxPrice}` }] : []),
     ...(filters.type !== "all" ? [{ key: "type" as const, label: `${text("Product type")}: ${text(filters.type === "pc_part" ? "PC Parts" : filters.type === "laptop" ? "Laptops" : "Accessories")}` }] : []),
     ...(filters.category !== "all" ? [{ key: "category" as const, label: `${text("Category")}: ${text(filters.category)}` }] : []),
-    ...(filters.stock !== "all" ? [{ key: "stock" as const, label: `${text("Stock")}: ${text(filters.stock)}` }] : []),
+    ...(filters.stock !== "all" ? [{ key: "stock" as const, label: `${text("Stock")}: ${text(filters.stock === "Out of Stock" ? "Coming Soon" : filters.stock)}` }] : []),
     ...(filters.grade !== "all" && !grades.includes(filters.grade) ? [{ key: "grade" as const, label: text(PRODUCT_GRADES[filters.grade].label) }] : []),
     ...(filters.brand !== "all" ? [{ key: "brand" as const, label: `${text("Brand")}: ${filters.brand}` }] : []),
     ...(filters.sort !== "recommended" ? [{ key: "sort" as const, label: `${text("Sort")}: ${t(filters.sort === "price-asc" ? "filter.priceLowHigh" : filters.sort === "price-desc" ? "filter.priceHighLow" : "filter.nameAZ")}` }] : []),
@@ -180,7 +180,7 @@ export default function ProductFilters({
               >
                 <option value="all">{t("filter.allStock")}</option>
                 <option value="In Stock">{t("product.inStock")}</option>
-                <option value="Out of Stock">{t("product.outOfStock")}</option>
+                <option value="Out of Stock">{text("Coming Soon")}</option>
               </select>
             </label>
 

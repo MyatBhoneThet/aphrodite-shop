@@ -78,6 +78,7 @@ export function expandPercentBands(
 }
 
 export type PricingResult = {
+  b2b?: true;
   promotional: boolean;
   quantity: number;
   retailUnitPrice: number;
@@ -127,6 +128,7 @@ export function selectTier(tiers: PriceTierRow[], quantity: number, now = new Da
 
 export function priceLine({
   retailPrice,
+  b2bPrice,
   promotion,
   quantity,
   tiers,
@@ -135,6 +137,8 @@ export function priceLine({
   now = new Date(),
 }: {
   retailPrice: number;
+  /** Null means an eligible B2B customer falls back to regular retail. */
+  b2bPrice?: number | null;
   promotion?: unknown;
   quantity: number;
   /** Tiers for THIS product from the customer's assigned active price list;
@@ -147,6 +151,25 @@ export function priceLine({
   now?: Date;
 }): PricingResult {
   const safeQuantity = Math.max(1, Math.floor(quantity));
+
+  if (b2bPrice !== undefined) {
+    const unitPrice = b2bPrice ?? retailPrice;
+    return {
+      ...(b2bPrice !== null ? { b2b: true } : {}),
+      promotional: false,
+      quantity: safeQuantity,
+      retailUnitPrice: retailPrice,
+      unitPrice,
+      lineTotal: unitPrice * safeQuantity,
+      savings: Math.max(0, (retailPrice - unitPrice) * safeQuantity),
+      priceListId: null,
+      tierId: null,
+      tierMinQuantity: null,
+      label: b2bPrice === null ? "Retail price" : "B2B price",
+      nextTier: null,
+      wholesaleEligible: false,
+    };
+  }
 
   // An explicit fixed-price tier always wins over a percentage band at the
   // same minimum quantity, so a hand-set price is never silently overridden.

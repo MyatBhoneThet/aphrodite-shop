@@ -6,7 +6,7 @@ import {
 } from "@/app/lib/supabase";
 import { mailTransportConfig } from "@/app/lib/mailer";
 import { sendPasswordResetEmail } from "@/app/lib/password-reset-email";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { readJsonBody } from "@/app/lib/request";
 import { isUnreachableFromEmail, publicSiteUrl } from "@/app/lib/mailer";
 import { forgotPasswordSchema } from "@/app/lib/validation";
@@ -26,15 +26,6 @@ const GENERIC_ANSWER = {
 };
 
 export async function POST(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "forgot-password");
-
-  if (!rateLimit.allowed) {
-    return NextResponse.json(
-      { error: "Too many reset requests. Please try again later." },
-      { status: 429 }
-    );
-  }
-
   const parsed = forgotPasswordSchema.safeParse(await readJsonBody(request));
 
   if (!parsed.success) {
@@ -45,6 +36,9 @@ export async function POST(request: NextRequest) {
   }
 
   const email = parsed.data.email;
+  if (!await checkSharedRateLimit(request, "forgot-password", { identity: email })) {
+    return NextResponse.json(GENERIC_ANSWER);
+  }
   // publicSiteUrl, not appOrigin: this link is opened from an inbox, so it
   // has to be the live site even when the server sending it is a laptop.
   const base = publicSiteUrl();

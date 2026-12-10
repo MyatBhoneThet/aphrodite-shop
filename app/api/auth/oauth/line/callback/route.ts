@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { registerSignIn } from "@/app/lib/admin-signin";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { setSessionCookies } from "@/app/lib/session-cookies";
 import {
   createFederatedUser,
@@ -41,9 +41,9 @@ type LineOAuthCookie = {
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  const rateLimit = checkRateLimit(request, "oauth");
+  const allowed = await checkSharedRateLimit(request, "oauth");
 
-  if (!rateLimit.allowed) {
+  if (!allowed) {
     return failure(request, "Too many sign-in attempts. Please try again in a minute.");
   }
 
@@ -121,7 +121,7 @@ export async function GET(request: NextRequest) {
       new URL(isBackoffice ? "/admin/dashboard" : next, request.url)
     );
 
-    setSessionCookies(response, session.access_token, { isBackoffice });
+    setSessionCookies(response, session, { isBackoffice });
     await registerSignIn(request, { accessToken: session.access_token, profile, method: "LINE account" });
     response.cookies.delete(LINE_OAUTH_COOKIE);
 

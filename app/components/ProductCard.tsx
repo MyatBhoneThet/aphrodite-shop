@@ -3,10 +3,11 @@
 import Link from "next/link";
 import ProductPrice from "./ProductPrice";
 import ProductGradeBadge from "./ProductGradeBadge";
-import { availableProductGrade } from "../lib/product-grades";
 import { effectiveProductPrice } from "../lib/promotions";
-import type { Product, UserRole } from "../data/products";
-import type { ProductVariantOption } from "../lib/product-variants";
+import { isComingSoonProduct, type Product, type UserRole } from "../data/products";
+import type { CatalogGradePrice, ProductVariantOption } from "../lib/product-variants";
+import { PRODUCT_GRADES } from "../lib/product-grades";
+import { formatProductPrice } from "../lib/format";
 import type { DeliveryEstimate } from "../lib/delivery-estimate";
 import DeliveryEstimateBadge from "./DeliveryEstimateBadge";
 import { useLanguage } from "../lib/language";
@@ -20,15 +21,16 @@ type Props = {
   model?: string | null;
   /** Other versions of the same model (e.g. 256 GB / 512 GB), one card for all. */
   options?: ProductVariantOption[];
+  gradePrices?: CatalogGradePrice[];
   deliveryEstimate?: DeliveryEstimate | null;
   compactMobile?: boolean;
 };
 
-export default function ProductCard({ product, model, options = [], deliveryEstimate = null, compactMobile = false }: Props) {
+export default function ProductCard({ product, model, options = [], gradePrices, deliveryEstimate = null, compactMobile = false }: Props) {
   const { text } = useLanguage();
+  const comingSoon = isComingSoonProduct(product);
   const hasVersions = options.length > 1;
-  const grade = availableProductGrade(product);
-  const pricedOptions = options.filter((option) => option.price > 0 && (!grade || option.stock === "In Stock"));
+  const pricedOptions = options.filter((option) => option.price > 0);
   const prices = pricedOptions.map((option) => option.price);
   const regularPrices = pricedOptions.map((option) => option.regularPrice ?? option.price);
   const minPrice = hasVersions && prices.length ? Math.min(...prices) : effectiveProductPrice(product);
@@ -52,18 +54,22 @@ export default function ProductCard({ product, model, options = [], deliveryEsti
         href={`/products/${product.id}`}
         className="group flex h-full flex-col rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-red-600"
       >
-        <div className="aspect-square w-full overflow-hidden bg-white">
+        <div className="relative aspect-square w-full shrink-0 bg-white">
           <img
             src={product.image}
             alt={name}
             loading="lazy"
-            className={`h-full w-full object-contain transition-transform duration-300 group-hover:scale-105 ${compactMobile ? "p-1.5 sm:p-6" : "p-3 sm:p-6"}`}
+            decoding="async"
+            className={`absolute inset-0 block h-full w-full object-contain ${compactMobile ? "p-1.5 sm:p-6" : "p-3 sm:p-6"}`}
           />
         </div>
         <div className={`flex flex-1 flex-col sm:p-5 sm:pt-4 ${compactMobile ? "p-2" : "p-3"}`}>
           <h3 className={`line-clamp-2 font-medium text-zinc-800 group-hover:text-red-600 sm:min-h-14 sm:text-lg sm:leading-7 ${compactMobile ? "min-h-8 text-[11px] leading-4" : "min-h-10 text-sm leading-5"}`}>
             {name}
           </h3>
+          {product.fullSpecs.modelNumber && (
+            <p className="mt-1 break-words text-xs text-zinc-500">({product.fullSpecs.modelNumber})</p>
+          )}
           {specificationTags.length > 0 && (
             <dl className="mt-3 hidden space-y-1.5 text-xs sm:block">
               {specificationTags.map(([label, value]) => (
@@ -75,18 +81,37 @@ export default function ProductCard({ product, model, options = [], deliveryEsti
             </dl>
           )}
           <div className={compactMobile ? "mt-2 sm:mt-4" : "mt-4"}>
-            <ProductGradeBadge product={product} />
-            <ProductPrice
-              price={minPrice}
-              priceMax={maxPrice}
-              regularPrice={minRegularPrice}
-              regularPriceMax={maxRegularPrice}
-              compactMobile={compactMobile}
-            />
+            {gradePrices ? (
+              <ul className="space-y-2" aria-label={text("Laptop grades and prices")}>
+                {gradePrices.map(({ grade, price }) => (
+                  <li key={grade} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className={"rounded-md px-1.5 py-0.5 text-[10px] font-semibold sm:text-xs " + PRODUCT_GRADES[grade].color}>
+                      {text(PRODUCT_GRADES[grade].label)}
+                    </span>
+                    <span className="text-xs font-bold text-red-700 sm:text-sm">{price > 0 ? formatProductPrice(price) : text("Price pending")}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <>
+                <ProductGradeBadge product={product} />
+                <ProductPrice
+                  price={minPrice}
+                  priceMax={maxPrice}
+                  regularPrice={minRegularPrice}
+                  regularPriceMax={maxRegularPrice}
+                  compactMobile={compactMobile}
+                />
+              </>
+            )}
           </div>
-          <div className={compactMobile ? "hidden sm:block" : undefined}>
-            <DeliveryEstimateBadge estimate={deliveryEstimate} product={product} compact />
-          </div>
+          {comingSoon ? (
+            <p className="mt-2 text-xs font-semibold text-amber-800">
+              {text("Coming Soon")} · {text("Contact staff")}
+            </p>
+          ) : (
+            <DeliveryEstimateBadge estimate={deliveryEstimate} product={product} compact mobileDense={compactMobile} />
+          )}
         </div>
       </Link>
     </article>

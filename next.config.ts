@@ -4,6 +4,7 @@ const supabaseUrl = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE
 const supabaseHostname = supabaseUrl ? new URL(supabaseUrl).hostname : undefined;
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   // Keep build tracing and Turbopack inside this application even when a
   // developer has unrelated lockfiles in a parent/home directory.
   outputFileTracingRoot: process.cwd(),
@@ -43,6 +44,7 @@ const nextConfig: NextConfig = {
               `script-src 'self' 'unsafe-inline'${
                 process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""
               }`,
+              "script-src-attr 'none'",
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: https:",
               "connect-src 'self' https://*.supabase.co",

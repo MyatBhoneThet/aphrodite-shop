@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { badRequest, forbidden, unauthorized } from "./errors";
 import { isBackofficeRole } from "./mfa";
-import { checkRateLimit } from "./rate-limit";
+import { checkSharedRateLimit } from "./rate-limit";
 import { requireUserFromRequest, type CurrentUser } from "./supabase";
 
 /**
@@ -10,11 +10,10 @@ import { requireUserFromRequest, type CurrentUser } from "./supabase";
  * mfa.realRole rather than user.role to decide who may continue.
  */
 export async function authenticateBackoffice(request: NextRequest, options: { limit?: boolean } = {}) {
-  if (options.limit) {
-    const limited = checkRateLimit(request, "mfa");
-    if (!limited.allowed) throw Object.assign(badRequest("Too many attempts. Please wait a minute and try again."), { status: 429 });
-  }
   const user = await requireUserFromRequest(request);
+  if (options.limit && !await checkSharedRateLimit(request, "mfa", { identity: user.id })) {
+    throw Object.assign(badRequest("Too many attempts. Please wait a minute and try again."), { status: 429 });
+  }
   if (!user.mfa) throw unauthorized();
   if (!isBackofficeRole(user.mfa.realRole)) throw forbidden("Two-step login is for admin and staff accounts.");
   return user as CurrentUser & { mfa: NonNullable<CurrentUser["mfa"]> };

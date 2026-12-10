@@ -7,6 +7,8 @@ vi.mock("../app/lib/supabase", async (importOriginal) => {
   return {
     ...original,
     selectCart: vi.fn(),
+    selectB2bPrices: vi.fn(),
+    selectProducts: vi.fn(),
     selectPriceListById: vi.fn(),
     selectTiersForProducts: vi.fn(),
     selectPercentBandsForList: vi.fn(),
@@ -20,13 +22,17 @@ vi.mock("../app/lib/supabase", async (importOriginal) => {
   };
 });
 
-import { createOrder, getCart, productDTO } from "../app/lib/backend";
+import { createOrder, getCart, getProductsForViewer, productDTO } from "../app/lib/backend";
+import { catalogCard } from "../app/lib/catalog-card";
+import { effectiveProductPrice } from "../app/lib/promotions";
 import { resetWholesaleRulesCache } from "../app/lib/wholesale-b2b";
 import { AppError } from "../app/lib/errors";
 import {
   checkoutOrderRpc,
   clearCart,
   selectCart,
+  selectB2bPrices,
+  selectProducts,
   selectOrderById,
   selectShopSetting,
   selectCompanyDetails,
@@ -139,6 +145,8 @@ const WHOLESALE_SHIPPING = { ...SHIPPING, payment_method: "bank_transfer" as con
 
 beforeEach(() => {
   vi.mocked(selectCart).mockReset().mockResolvedValue([cartRow()]);
+  vi.mocked(selectB2bPrices).mockReset().mockResolvedValue(new Map());
+  vi.mocked(selectProducts).mockReset().mockResolvedValue([cartRow().products!]);
   vi.mocked(selectPriceListById).mockReset().mockResolvedValue({
     id: "list-1",
     name: "Standard Wholesale",
@@ -158,7 +166,42 @@ beforeEach(() => {
   vi.mocked(clearCart).mockReset();
 });
 
+it("shows B2B prices in the compact catalogue only for an approved B2B account", async () => {
+  vi.mocked(selectB2bPrices).mockResolvedValue(new Map([[1, 40_000]]));
+  const [product] = await getProductsForViewer(user({ role: "b2b", b2b_status: "approved" }), {}, true);
+  expect(effectiveProductPrice(catalogCard(product))).toBe(40_000);
+
+  vi.mocked(selectB2bPrices).mockClear();
+  const [publicProduct] = await getProductsForViewer(null, {}, true);
+  expect(catalogCard(publicProduct).customerPrice).toBeUndefined();
+  expect(effectiveProductPrice(catalogCard(publicProduct))).toBe(RETAIL);
+  expect(selectB2bPrices).not.toHaveBeenCalled();
+});
+
 describe("checkout pricing authority", () => {
+  it("shows and charges the same fixed price for an approved B2B customer", async () => {
+    vi.mocked(selectB2bPrices).mockResolvedValue(new Map([[1, 40_000]]));
+    const buyer = user({ role: "b2b", b2b_status: "approved" });
+    const cart = await getCart(buyer);
+    expect(cart).toMatchObject({ wholesale: false, total: 400_000, minimumOrder: null });
+    expect(cart.items[0]).toMatchObject({ product: { customerPrice: 40_000 }, pricing: { b2b: true, unitPrice: 40_000 } });
+
+    await createOrder(buyer, { ...SHIPPING, expected_total: cart.total });
+    expect(vi.mocked(checkoutOrderRpc).mock.calls[0][0].lines[0]).toMatchObject({
+      unit_price: 40_000, retail_unit_price: RETAIL, price_list_id: null, tier_id: null,
+    });
+    expect(selectPriceListById).not.toHaveBeenCalled();
+  });
+
+  it("charges retail for blank B2B prices and keeps suspended and wholesale accounts off B2B prices", async () => {
+    await createOrder(user({ role: "b2b", b2b_status: "approved" }), SHIPPING);
+    expect(vi.mocked(checkoutOrderRpc).mock.calls[0][0].lines[0].unit_price).toBe(RETAIL);
+
+    vi.mocked(selectB2bPrices).mockClear().mockResolvedValue(new Map([[1, 40_000]]));
+    expect((await getCart(user({ role: "b2b", b2b_status: "suspended" }))).items[0].pricing.unitPrice).toBe(RETAIL);
+    expect((await getCart(approvedWholesaleUser())).items[0].pricing.unitPrice).toBe(48_000);
+    expect(selectB2bPrices).not.toHaveBeenCalled();
+  });
   it("normal user pays retail even when tiers exist for some list", async () => {
     await createOrder(user(), SHIPPING);
 

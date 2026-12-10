@@ -16,6 +16,7 @@ import type { AdminPanelId } from "./types";
 
 type AdminOverviewPanelProps = {
   role: UserRole;
+  canAccessPanel: (section: AdminPanelId) => boolean;
   /** `ordersFilter` presets the orders list (e.g. only orders waiting to ship). */
   onNavigate: (section: AdminPanelId, ordersFilter?: Partial<OrderFilters>) => void;
 };
@@ -126,7 +127,7 @@ function SalesChart({ series }: { series: AdminStats["salesSeries"] }) {
   );
 }
 
-export default function AdminOverviewPanel({ role, onNavigate }: AdminOverviewPanelProps) {
+export default function AdminOverviewPanel({ role, canAccessPanel, onNavigate }: AdminOverviewPanelProps) {
   const a = useAdminText();
   const [period, setPeriod] = useState<SalesPeriod>("month");
   const [stats, setStats] = useState<AdminStats | null>(null);
@@ -223,7 +224,7 @@ export default function AdminOverviewPanel({ role, onNavigate }: AdminOverviewPa
         </div>
       </section>
 
-      <AttentionStrip role={role} onNavigate={onNavigate} />
+      {canAccessPanel("orders") && <AttentionStrip role={role} onNavigate={onNavigate} />}
 
       {error ? <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{error}</div> : null}
 
@@ -258,12 +259,12 @@ export default function AdminOverviewPanel({ role, onNavigate }: AdminOverviewPa
                   <h2 className="text-lg font-black text-slate-950">Recent purchases</h2>
                   <p className="mt-1 text-xs text-slate-500">Latest customer orders</p>
                 </div>
-                <button type="button" onClick={() => onNavigate("orders")} className="text-sm font-bold text-red-600 hover:text-red-700">
+                {canAccessPanel("orders") && <button type="button" onClick={() => onNavigate("orders")} className="text-sm font-bold text-red-600 hover:text-red-700">
                   View all →
-                </button>
+                </button>}
               </div>
               <div className="mt-4 space-y-3">
-                {stats.recentOrders.length ? (
+                {canAccessPanel("orders") && stats.recentOrders.length ? (
                   stats.recentOrders.slice(0, 6).map((order) => (
                     <button
                       type="button"
@@ -349,7 +350,7 @@ export default function AdminOverviewPanel({ role, onNavigate }: AdminOverviewPa
           </div>
 
           <div className="grid gap-5 lg:grid-cols-2">
-            <LowStockCard onOpenProducts={() => onNavigate("products")} />
+            {canAccessPanel("products") && <LowStockCard onOpenProducts={() => onNavigate("products")} />}
             {role === "admin" && <OrderExportCard />}
           </div>
         </>

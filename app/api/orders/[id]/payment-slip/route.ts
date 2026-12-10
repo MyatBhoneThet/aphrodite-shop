@@ -1,5 +1,6 @@
+import { readMultipartForm } from "@/app/lib/request";
 import { NextResponse, type NextRequest } from "next/server";
-import { addPaymentSlip, authenticate } from "@/app/lib/backend";
+import { addPaymentSlip, authenticate, MAX_PAYMENT_SLIP_BYTES } from "@/app/lib/backend";
 import { handleRouteError } from "@/app/lib/errors";
 
 /**
@@ -14,7 +15,7 @@ export async function POST(
   try {
     const user = await authenticate(request);
     const { id } = await context.params;
-    const form = await request.formData();
+    const form = await readMultipartForm(request, MAX_PAYMENT_SLIP_BYTES);
     const file = form.get("file");
     const note = form.get("note");
 

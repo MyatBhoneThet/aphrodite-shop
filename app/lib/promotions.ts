@@ -41,8 +41,8 @@ export function activePromotion(retailPrice: number, value: unknown, now = new D
   return { price: p.price, startsAt: p.startsAt ?? null, endsAt: p.endsAt ?? null };
 }
 
-export function effectiveProductPrice(product: Pick<Product, "price"> & { fullSpecs?: Product["fullSpecs"] }, now = new Date()) {
-  return activePromotion(product.price, product.fullSpecs?.promotion, now)?.price ?? product.price;
+export function effectiveProductPrice(product: Pick<Product, "price" | "customerPrice"> & { fullSpecs?: Product["fullSpecs"] }, now = new Date()) {
+  return product.customerPrice ?? activePromotion(product.price, product.fullSpecs?.promotion, now)?.price ?? product.price;
 }
 
 export function discountPercent(regular: number, sale: number) {

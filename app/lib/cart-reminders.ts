@@ -108,7 +108,7 @@ export async function runCartReminders(now: number = Date.now(), force = false):
     const due = cartRemindersDue({
       rows,
       customerIds: new Set(
-        profiles.filter((profile) => profile.role === "normal" || profile.role === "wholesale").map((profile) => profile.id)
+        profiles.filter((profile) => profile.role !== "admin" && profile.role !== "staff").map((profile) => profile.id)
       ),
       lastOrderAt,
       recentlyReminded: new Set(reminded.map((entry) => entry.user_id)),

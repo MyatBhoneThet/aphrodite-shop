@@ -20,7 +20,7 @@ const countsAsSale = (order: Pick<ExportOrderRow, "status">) =>
   order.status !== "cancelled" && order.status !== "returned";
 
 export async function getLowStockProducts(user: CurrentUser, requested?: string | null) {
-  requireBackoffice(user);
+  requireBackoffice(user, "dashboard");
   const parsed = requested === undefined || requested === null || requested === "" ? DEFAULT_LOW_STOCK_THRESHOLD : Number(requested);
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_LOW_STOCK_THRESHOLD) {
     throw badRequest(`Low-stock level must be a whole number from 1 to ${MAX_LOW_STOCK_THRESHOLD}.`);
@@ -36,7 +36,7 @@ export async function getLowStockProducts(user: CurrentUser, requested?: string 
 const FEEDBACK_LIMIT = 500;
 
 export async function listSiteFeedback(user: CurrentUser) {
-  requireAdmin(user);
+  requireBackoffice(user, "feedback");
   let items;
   try {
     items = await selectSiteFeedback(FEEDBACK_LIMIT);

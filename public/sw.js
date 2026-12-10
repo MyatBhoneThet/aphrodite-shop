@@ -7,7 +7,7 @@ self.addEventListener("push", (event) => {
   let data = {};
   try {
     data = event.data ? event.data.json() : {};
-  } catch (error) {
+  } catch {
     data = { body: event.data ? event.data.text() : "" };
   }
   const title = data.title || "Aphrodite Myanmar";
@@ -29,7 +29,7 @@ self.addEventListener("notificationclick", (event) => {
   try {
     const wanted = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin);
     if (wanted.origin === self.location.origin) target = wanted.href;
-  } catch (error) {
+  } catch {
     /* keep the home page */
   }
   event.waitUntil(

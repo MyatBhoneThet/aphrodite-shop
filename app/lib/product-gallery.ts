@@ -1,5 +1,7 @@
 import type { Product } from "../data/products";
 export type ProductPhoto = { url: string; label: string };
+export const MAX_PRODUCT_PHOTO_BYTES = 5 * 1024 * 1024;
+export const PRODUCT_PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 export const PRODUCT_PLACEHOLDER = "/products/production-placeholder.svg";
 export function safeImageUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;

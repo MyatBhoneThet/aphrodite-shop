@@ -220,6 +220,31 @@ function useGroupedInventoryHeaders(values: ProductionSheetsValues) {
   return values;
 }
 
+it("reads B2B Price Update in each inventory tab independently of retail price", () => {
+  const values = productionValues();
+  values.Laptops[5].push("B2B Price Update");
+  values.Laptops[8][18] = 950;
+  values.Laptops[9][18] = 950;
+  values.Accessories[5].push("B2B PRICE UPDATE");
+  values.Accessories[9][38] = "30,500";
+  values.Accessories[10][38] = "30,500";
+  values["PC Parts"][5].push("B2B\nPrice Update");
+  values["PC Parts"][9][35] = 64_000;
+
+  const { products } = parseProductionSheets(values);
+  expect(products).toEqual(expect.arrayContaining([
+    expect.objectContaining({ sourceSheet: "Laptops", price: 1_200, sheetB2bPrice: 950 }),
+    expect.objectContaining({ sourceSheet: "Accessories", price: 32_500, sheetB2bPrice: 30_500 }),
+    expect.objectContaining({ sourceSheet: "PC Parts", price: 70_000, sheetB2bPrice: 64_000 }),
+  ]));
+
+  values["PC Parts"][9][35] = "";
+  values.Laptops[9][18] = 900;
+  const changed = parseProductionSheets(values).products;
+  expect(changed.find(product => product.sourceSheet === "PC Parts")?.sheetB2bPrice).toBeNull();
+  expect(changed.find(product => product.sourceSheet === "Laptops")?.sheetB2bPrice).toBeNull();
+});
+
 describe("production Google Sheets parser", () => {
   it("prefers dedicated MMK prices over inventory purchase costs", () => {
     const values = productionValues();

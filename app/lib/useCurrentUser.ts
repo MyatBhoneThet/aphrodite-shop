@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { StaffPermission } from "./staff-permissions";
 import type { UserRole } from "../data/products";
 import { AUTH_STORAGE_KEYS } from "./auth-storage";
 import { authHeaders, clearStoredAuth } from "./client-auth";
@@ -22,6 +23,7 @@ export type CurrentUser = {
   support_updates_enabled?: boolean;
   marketing_emails_enabled?: boolean;
   role: UserRole;
+  staff_permissions?: StaffPermission[] | null;
   /** Back-office accounts only: a two-step code may still be owed (role is "normal" until then). */
   mfa?: { pending: "verify" | "enroll" | null; enrolled: boolean; realRole: "admin" | "staff" };
   wholesale_status?:
@@ -30,6 +32,7 @@ export type CurrentUser = {
     | "approved"
     | "rejected"
     | "suspended";
+  b2b_status?: "not_applied" | "approved" | "suspended";
 };
 
 export type CurrentUserState = {
@@ -42,7 +45,7 @@ export function useCurrentUser(): CurrentUserState {
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [status, setStatus] = useState<"checking" | "ready">("checking");
 
-  async function load() {
+  const load = useCallback(async () => {
     try {
       // Do not short-circuit when localStorage has no bearer token. Admin
       // sessions also live in an httpOnly cookie, which the browser sends to
@@ -62,7 +65,7 @@ export function useCurrentUser(): CurrentUserState {
         // count and cart page already see them. Back-office accounts keep
         // their guest cart untouched.
         if (
-          (data.user.role === "normal" || data.user.role === "wholesale") &&
+          data.user.role !== "admin" && data.user.role !== "staff" &&
           readGuestCart().length > 0
         ) {
           await mergeGuestCart(authHeaders());
@@ -78,7 +81,7 @@ export function useCurrentUser(): CurrentUserState {
     } finally {
       setStatus("ready");
     }
-  }
+  }, []);
 
   useEffect(() => {
     async function loadOnMount() {
@@ -86,7 +89,7 @@ export function useCurrentUser(): CurrentUserState {
     }
 
     loadOnMount();
-  }, []);
+  }, [load]);
 
   return { user, status, refresh: load };
 }

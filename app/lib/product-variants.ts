@@ -1,6 +1,8 @@
 import { effectiveProductPrice } from "./promotions";
 import type { Product } from "../data/products";
-import { availableProductGrade, type ProductGrade } from "./product-grades";
+import { PRODUCT_GRADES, availableProductGrade, type ProductGrade } from "./product-grades";
+
+export type CatalogGradePrice = { grade: ProductGrade; price: number };
 
 /**
  * Written into full_specs by the sheet sync when rows of one model differ
@@ -16,7 +18,6 @@ export type ProductVariantOption = {
   price: number;
   regularPrice?: number;
   stock: Product["stock"];
-  grade?: ProductGrade;
 };
 
 const GROUP_PATTERN = /^[a-f0-9]{16}$/;
@@ -54,14 +55,12 @@ export function variantOptions(products: Product[]): ProductVariantOption[] {
       const variant = productVariant(product);
       if (!variant) return [];
       const price = effectiveProductPrice(product);
-      const grade = availableProductGrade(product);
       return [{
         id: product.id,
         label: variant.label,
         price,
         ...(price < product.price ? { regularPrice: product.price } : {}),
         stock: product.stock,
-        ...(grade ? { grade } : {}),
       }];
     })
     .sort((left, right) => byLabel.compare(left.label, right.label));
@@ -74,10 +73,11 @@ export type ProductGroup<T extends Product> = {
   model: string | null;
   /** Two or more versions, or empty for an ordinary product. */
   options: ProductVariantOption[];
+  gradePrices?: CatalogGradePrice[];
 };
 
 const LISTING_METADATA = new Set([
-  "gallery", "galleryManagedBy", "photoSource", "promotion", "variant",
+  "gallery", "galleryManagedBy", "imageSheetGallery", "photoSource", "promotion", "variant",
   "archived", "deleted", "code", "serialNumber", "sn",
 ]);
 
@@ -95,11 +95,15 @@ function normalizeListingValue(value: unknown): unknown {
 
 /** A display identity only. Serial units and checkout product IDs stay separate. */
 export function productListingKey(product: Product): string {
+  if (product.listingKey) return product.listingKey;
   const scope = [product.sourceSheet ?? "", product.type, product.category, product.brand];
+  if (product.type === "laptop" && product.sourceSheet === "Laptops" && product.fullSpecs.modelNumber) {
+    return JSON.stringify(normalizeListingValue([...scope, product.name, product.fullSpecs.modelNumber]));
+  }
   const variant = productVariant(product);
   return JSON.stringify(normalizeListingValue([
     ...scope,
-    variant ? ["variant", variant.group, product.type === "laptop" ? product.fullSpecs?.condition ?? "" : ""] : [
+    variant ? ["variant", variant.group] : [
       "product", product.name || product.id, product.specs, product.fullSpecs,
     ],
   ]));
@@ -126,6 +130,20 @@ export function groupProductVariants<T extends Product>(products: T[]): ProductG
     if (members.length < 2) return { product: members[0], model: null, options: [] };
 
     if (!productVariant(members[0])) {
+      const pricesByGrade = new Map<ProductGrade, number>();
+      for (const member of members) {
+        const grade = availableProductGrade(member);
+        if (!grade) continue;
+        const price = effectiveProductPrice(member);
+        const current = pricesByGrade.get(grade);
+        if (current === undefined || (price > 0 && (current <= 0 || price < current))) {
+          pricesByGrade.set(grade, price);
+        }
+      }
+      const gradePrices = (Object.keys(PRODUCT_GRADES) as ProductGrade[]).flatMap(grade => {
+        const price = pricesByGrade.get(grade);
+        return price === undefined ? [] : [{ grade, price }];
+      });
       const available = members.filter(member => member.stock === "In Stock");
       const candidates = available.length ? available : members;
       const product = [...candidates].sort((a, b) => {
@@ -133,7 +151,10 @@ export function groupProductVariants<T extends Product>(products: T[]): ProductG
         const bPrice = effectiveProductPrice(b);
         return (aPrice > 0 ? aPrice : Infinity) - (bPrice > 0 ? bPrice : Infinity) || a.id - b.id;
       })[0];
-      return { product, model: null, options: [] };
+      return {
+        product, model: null, options: [],
+        ...(gradePrices.length >= 2 ? { gradePrices } : {}),
+      };
     }
 
     const options = variantOptions(members);

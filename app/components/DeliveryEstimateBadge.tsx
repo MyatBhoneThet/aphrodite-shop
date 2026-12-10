@@ -1,13 +1,12 @@
 "use client";
 
-import type { DeliveryEstimate } from "../lib/delivery-estimate";
-import type { Product } from "../data/products";
+import type { DeliveryEstimate, DeliveryEstimateProduct } from "../lib/delivery-estimate";
 import { deliveryDateRange, productDeliveryEstimate } from "../lib/delivery-estimate";
 import { useLanguage } from "../lib/language";
 
 export default function DeliveryEstimateBadge({ estimate: destinationEstimate, product, compact = false, showDestination = true, mobileDense = false }: {
   estimate: DeliveryEstimate | null;
-  product?: Pick<Product, "fullSpecs">;
+  product?: DeliveryEstimateProduct;
   compact?: boolean;
   showDestination?: boolean;
   mobileDense?: boolean;

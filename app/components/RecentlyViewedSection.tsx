@@ -50,12 +50,13 @@ export default function RecentlyViewedSection({
         </div>
 
         <div className="grid grid-cols-3 gap-2 sm:gap-6">
-          {groups.map(({ product, model, options }) => (
+          {groups.map(({ product, model, options, gradePrices }) => (
             <ProductCard
               key={product.id}
               product={product}
               model={model}
               options={options}
+              gradePrices={gradePrices}
               userRole={userRole}
               deliveryEstimate={deliveryEstimate}
               compactMobile

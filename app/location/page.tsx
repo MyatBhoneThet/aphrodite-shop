@@ -23,7 +23,7 @@ export default function LocationPage() {
 
       <section className="mx-auto max-w-xl px-5 py-10">
         <h1 className="mb-6 text-3xl font-bold">{text("Your location, your choice")}</h1>
-        <LocationSharing expanded />
+        <LocationSharing />
       </section>
     </main>
   );

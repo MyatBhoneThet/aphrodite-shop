@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { registerSignIn } from "@/app/lib/admin-signin";
 import { exchangeOAuthCode, getProfile } from "@/app/lib/supabase";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { setSessionCookies } from "@/app/lib/session-cookies";
 import {
   appOrigin,
@@ -38,9 +38,9 @@ export async function GET(request: NextRequest) {
     ? SOCIAL_PROVIDER_NAMES[provider]
     : "Social";
 
-  const rateLimit = checkRateLimit(request, "oauth");
+  const allowed = await checkSharedRateLimit(request, "oauth");
 
-  if (!rateLimit.allowed) {
+  if (!allowed) {
     return failure("Too many sign-in attempts. Please try again in a minute.");
   }
 
@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
     // Use the same public origin as the OAuth start route.
     const response = NextResponse.redirect(new URL(destination, appOrigin()));
 
-    setSessionCookies(response, session.access_token, {
+    setSessionCookies(response, session, {
       isBackoffice,
     });
     // Announces a back-office sign-in by email (after a two-step code, if the

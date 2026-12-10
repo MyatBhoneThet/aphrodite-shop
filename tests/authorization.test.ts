@@ -7,6 +7,7 @@ vi.mock("../app/lib/supabase", async (importOriginal) => {
     ...original,
     selectProfileByIdService: vi.fn(),
     updateProfileWholesaleService: vi.fn(),
+    updateProfileB2bService: vi.fn(),
     insertAuditLog: vi.fn(),
     selectCustomerProfiles: vi.fn(),
     selectPriceListById: vi.fn(),
@@ -22,6 +23,7 @@ import {
   adminListWholesaleAccounts,
   adminUpdateWholesaleAccount,
 } from "../app/lib/backend";
+import { listB2bAccounts, updateB2bAccount } from "../app/lib/b2b-accounts";
 import {
   insertAuditLog,
   insertTier,
@@ -33,6 +35,7 @@ import {
   selectProfileByIdService,
   selectTiersAdmin,
   updateProfileWholesaleService,
+  updateProfileB2bService,
   type CurrentUser,
   type Profile,
 } from "../app/lib/supabase";
@@ -63,6 +66,7 @@ const business = { business_name: "Test reseller", business_review_note: "Called
 beforeEach(() => {
   vi.mocked(selectProfileByIdService).mockReset().mockResolvedValue(profile());
   vi.mocked(updateProfileWholesaleService).mockReset().mockResolvedValue(profile());
+  vi.mocked(updateProfileB2bService).mockReset().mockImplementation(async (previous, fields) => profile({ id: previous.id, ...fields }));
   vi.mocked(insertAuditLog).mockReset().mockResolvedValue(undefined);
   vi.mocked(selectCustomerProfiles).mockReset().mockResolvedValue([profile()]);
   vi.mocked(selectPriceListById).mockReset().mockResolvedValue({
@@ -87,6 +91,40 @@ beforeEach(() => {
     stock_quantity: 10,
     specs: {},
     full_specs: {},
+  });
+});
+
+describe("B2B account controls", () => {
+  it("lets staff with B2B permission view B2B accounts and reserves updates for admins", async () => {
+    const staff = makeUser({ role: "staff", staff_permissions: ["b2b"] });
+    await listB2bAccounts(staff, "customer", false);
+    expect(selectCustomerProfiles).toHaveBeenCalledWith({ search: "customer", b2b: true, b2bOnly: true });
+    await expect(updateB2bAccount(staff, "user-1", "grant")).rejects.toMatchObject({ status: 403 });
+    expect(updateProfileB2bService).not.toHaveBeenCalled();
+  });
+
+  it("keeps B2B and Wholesale grants separate", async () => {
+    vi.mocked(selectProfileByIdService).mockResolvedValueOnce(profile({ role: "wholesale" }));
+    await expect(updateB2bAccount(admin(), "user-1", "grant")).rejects.toMatchObject({ status: 409 });
+    vi.mocked(selectProfileByIdService).mockResolvedValueOnce(profile({ role: "b2b", b2b_status: "approved" }));
+    await expect(adminUpdateWholesaleAccount(admin(), "user-1", { action: "grant", ...business })).rejects.toMatchObject({ status: 409 });
+    expect(updateProfileB2bService).not.toHaveBeenCalled();
+    expect(updateProfileWholesaleService).not.toHaveBeenCalled();
+  });
+
+  it("grants, suspends, reactivates, and revokes B2B access with an audit trail", async () => {
+    let current = profile();
+    vi.mocked(selectProfileByIdService).mockImplementation(async () => current);
+    for (const [action, role, b2b_status] of [
+      ["grant", "b2b", "approved"],
+      ["suspend", "b2b", "suspended"],
+      ["reactivate", "b2b", "approved"],
+      ["revoke", "normal", "not_applied"],
+    ] as const) {
+      current = { ...current, ...await updateB2bAccount(admin(), "user-1", action) };
+      expect(current).toMatchObject({ role, b2b_status, wholesale_status: "not_applied" });
+      expect(insertAuditLog).toHaveBeenLastCalledWith(expect.objectContaining({ action: `b2b.account.${action}` }));
+    }
   });
 });
 

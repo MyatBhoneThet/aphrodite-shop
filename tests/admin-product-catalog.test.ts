@@ -17,9 +17,9 @@ describe("admin product catalog", () => {
 
     expect(await loadProductCatalog(signal)).toEqual(products);
     expect(fetchPage.mock.calls.map(([url]) => url)).toEqual([
-      "/api/products?limit=100&offset=0",
-      "/api/products?limit=100&offset=100",
-      "/api/products?limit=100&offset=200",
+      "/api/products?limit=100&offset=0&includeUnavailable=true",
+      "/api/products?limit=100&offset=100&includeUnavailable=true",
+      "/api/products?limit=100&offset=200&includeUnavailable=true",
     ]);
   });
 

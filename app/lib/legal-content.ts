@@ -64,8 +64,8 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
         my: "ဆိုင်တွင်းလှုပ်ရှားမှု — ဈေးခြင်း၊ စိတ်ကြိုက်စာရင်း၊ မကြာသေးမီက ကြည့်ရှုခဲ့သော ပစ္စည်းများနှင့် Chat မှ ပေးပို့သော စာများ။",
       },
       {
-        en: "Your delivery location, but only if you tap to share it. We keep the map point and how accurate it is, never a continuous track of where you go.",
-        my: "ပို့ဆောင်ရန်တည်နေရာ — သင်ကိုယ်တိုင် မျှဝေမှသာ ရယူပါသည်။ မြေပုံအမှတ်နှင့် တိကျမှုကိုသာ သိမ်းပြီး သင်သွားလာသည်ကို အမြဲခြေရာခံခြင်း မရှိပါ။",
+        en: "You can browse and sign in without sharing your location. We check delivery using the recipient’s written address. If you confirm an optional map pin, it is saved with the order or the address you choose to save.",
+        my: "တည်နေရာမမျှဝေဘဲ ဆိုင်ကို ကြည့်ရှုပြီး အကောင့်ဝင်နိုင်ပါသည်။ ပို့ဆောင်နိုင်မှုကို လက်ခံသူ၏ ရေးထားသော လိပ်စာဖြင့် စစ်ဆေးပါသည်။ မြေပုံအမှတ်ကို အတည်ပြုပါက အော်ဒါ သို့မဟုတ် သင်သိမ်းရန် ရွေးချယ်ထားသော လိပ်စာနှင့်အတူ သိမ်းဆည်းပါမည်။",
       },
       {
         en: "Your settings: preferred language, and which emails you want to receive.",
@@ -131,8 +131,16 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
         my: "Google Gemini — အကူအညီ Assistant ကို သုံးမှသာ။ ထိုနေရာတွင် ရိုက်ထည့်သည်များကို အဖြေထုတ်ရန် Google ထံ ပေးပို့ပါသည်။ ကိုယ်ရေးကိုယ်တာ အချက်အလက်များ မရိုက်ထည့်ပါနှင့်။",
       },
       {
-        en: "Our delivery staff — they see the name, phone number and address on an order so they can bring it to you.",
-        my: "ပို့ဆောင်ရေးဝန်ထမ်းများ — ပစ္စည်းပို့ဆောင်ရန်အတွက် အော်ဒါပေါ်ရှိ အမည်၊ ဖုန်းနံပါတ်နှင့် လိပ်စာကို မြင်ရပါသည်။",
+        en: "OpenStreetMap services receive your IP address and the area you view when you open the map. If you ask us to look up an address from a pin, we send its coordinates to that service.",
+        my: "မြေပုံဖွင့်ပါက OpenStreetMap သည် သင့် IP လိပ်စာနှင့် ကြည့်ရှုသော နေရာကို လက်ခံရရှိပါသည်။ မြေပုံအမှတ်ဖြင့် လိပ်စာရှာရန် ရွေးချယ်ပါက ထိုအမှတ်၏ တည်နေရာကို ၎င်းဝန်ဆောင်မှုထံ ပေးပို့ပါသည်။",
+      },
+      {
+        en: "Have I Been Pwned helps us check new passwords against known breaches. We send the first five characters of a password hash for the check.",
+        my: "Have I Been Pwned ဖြင့် စကားဝှက်အသစ်များ ယခင်ပေါက်ကြားမှုများတွင် ပါဝင်ခဲ့ခြင်း ရှိမရှိ စစ်ဆေးပါသည်။ စစ်ဆေးရန် စကားဝှက် hash ၏ ရှေ့ဆုံး စာလုံး ၅ လုံးကို ပေးပို့ပါသည်။",
+      },
+      {
+        en: "Authorised delivery staff can see the recipient’s name, phone number, written address and any confirmed order pin so they can deliver the order.",
+        my: "အော်ဒါပို့ဆောင်ရန် ခွင့်ပြုထားသော ဝန်ထမ်းများသည် လက်ခံသူ၏ အမည်၊ ဖုန်းနံပါတ်၊ ရေးထားသော လိပ်စာနှင့် အတည်ပြုထားသည့် မြေပုံအမှတ်ကို ကြည့်နိုင်ပါသည်။",
       },
     ],
   },
@@ -140,8 +148,8 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
     heading: { en: "How long we keep it", my: "မည်မျှကြာ သိမ်းထားသနည်း" },
     bullets: [
       {
-        en: "A shared delivery location is deleted automatically after 30 days. The database enforces this, not a person.",
-        my: "မျှဝေထားသော တည်နေရာကို ရက် ၃၀ အကြာတွင် အလိုအလျောက် ဖျက်ပါသည်။ လူမဟုတ်ဘဲ စနစ်ကိုယ်တိုင် ဆောင်ရွက်ပါသည်။",
+        en: "An optional pin on an order is kept with that order. A pin on a saved address is kept until you remove the pin or delete the address. Device locations shared under the previous sign-in flow expire after 30 days and are deleted automatically.",
+        my: "အော်ဒါတွင် ထည့်ထားသော မြေပုံအမှတ်ကို ထိုအော်ဒါနှင့်အတူ သိမ်းထားသည်။ သိမ်းထားသော လိပ်စာ၏ မြေပုံအမှတ်ကို ၎င်းအမှတ် သို့မဟုတ် လိပ်စာကို ဖျက်သည်အထိ သိမ်းထားသည်။ ယခင် အကောင့်ဝင်စနစ်မှ မျှဝေခဲ့သော စက်တည်နေရာများသည် ရက် ၃၀ ပြည့်လျှင် သက်တမ်းကုန်ပြီး အလိုအလျောက် ဖျက်ပါသည်။",
       },
       {
         en: "Order records are kept as business and accounting records for as long as the law requires.",
@@ -161,8 +169,8 @@ export const PRIVACY_SECTIONS: LegalSection[] = [
         my: "အမည်၊ ဖုန်းနံပါတ်၊ လိပ်စာနှင့် အီးမေးလ်ရွေးချယ်မှုများကို Settings စာမျက်နှာတွင် ကိုယ်တိုင် ပြင်နိုင်ပါသည်။",
       },
       {
-        en: "Stop sharing your delivery location at any time. Turning it off in your browser stops any new location reaching us.",
-        my: "တည်နေရာမျှဝေခြင်းကို အချိန်မရွေး ရပ်တန့်နိုင်ပါသည်။ ဘရောက်ဇာတွင် ပိတ်လိုက်ပါက တည်နေရာအသစ် ကျွန်ုပ်တို့ထံ မရောက်တော့ပါ။",
+        en: "You can remove a delivery pin before ordering, or edit a pin on a saved address in My addresses. You can remove an older shared device location from the Location page.",
+        my: "အော်ဒါမတင်မီ မြေပုံအမှတ်ကို ဖယ်ရှားနိုင်ပါသည်။ သိမ်းထားသော လိပ်စာ၏ မြေပုံအမှတ်ကို My addresses တွင် ပြင်နိုင်ပါသည်။ ယခင်မျှဝေထားသော စက်တည်နေရာကို Location စာမျက်နှာတွင် ဖယ်ရှားနိုင်ပါသည်။",
       },
       {
         en: "Ask for your account and its data to be deleted — see the Delete your data page.",

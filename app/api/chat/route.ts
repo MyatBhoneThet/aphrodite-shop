@@ -2,11 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   authenticate,
   getCustomerSupportConversation,
+  MAX_SUPPORT_ATTACHMENT_BYTES,
   sendCustomerSupportMessage,
 } from "@/app/lib/backend";
 import { handleRouteError } from "@/app/lib/errors";
 import { checkRateLimit } from "@/app/lib/rate-limit";
-import { readJsonBody } from "@/app/lib/request";
+import { isMultipartForm, readJsonBody, readMultipartForm } from "@/app/lib/request";
 import {
   firstIssueMessage,
   supportMessageSchema,
@@ -38,8 +39,8 @@ export async function POST(request: NextRequest) {
 
     // Two shapes are accepted: plain JSON for a text message, and multipart
     // when the customer attaches a photo or asks about a specific product.
-    if (request.headers.get("content-type")?.includes("multipart/form-data")) {
-      const form = await request.formData();
+    if (isMultipartForm(request)) {
+      const form = await readMultipartForm(request, MAX_SUPPORT_ATTACHMENT_BYTES);
       const file = form.get("file");
       const productValue = form.get("product_id");
       const message = String(form.get("message") ?? "");

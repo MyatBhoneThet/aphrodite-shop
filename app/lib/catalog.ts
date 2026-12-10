@@ -2,6 +2,16 @@ import type { Product } from "../data/products";
 
 export type CatalogSection = "Laptops" | "Accessories" | "PC Parts";
 
+export const CATALOG_BATCH_SIZE = 400;
+
+export function matchesCatalogSearch(product: Product, search: string) {
+  const query = search.trim().toLowerCase();
+  if (!query) return true;
+
+  return [product.name, product.brand, product.category, product.fullSpecs?.modelNumber]
+    .some((value) => typeof value === "string" && value.toLowerCase().includes(query));
+}
+
 export const CATALOG_SECTION_DETAILS: Record<
   CatalogSection,
   { title: string; description: string; href: string }

@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { authenticateOptional, getOrders, getProducts } from "@/app/lib/backend";
+import { getProducts } from "@/app/lib/backend";
 import { handleRouteError } from "@/app/lib/errors";
 import { generateShopAnswer, isGeminiConfigured } from "@/app/lib/gemini";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { readJsonBody } from "@/app/lib/request";
 import {
   assistantReply,
@@ -11,7 +11,6 @@ import {
 } from "@/app/lib/assistant-rules";
 import { buildSystemPrompt, parseAssistantAnswer, shopFacts } from "@/app/lib/assistant-prompt";
 import { assistantMessageSchema, firstIssueMessage } from "@/app/lib/validation";
-import { formatCurrency } from "@/app/lib/format";
 
 export const runtime = "nodejs";
 
@@ -32,36 +31,18 @@ async function loadCatalogue() {
     return catalogueCache.products;
   }
 
-  const pages = await Promise.all(
-    Array.from({ length: CATALOGUE_PAGES }, (_, index) =>
-      getProducts({ inStock: true, limit: CATALOGUE_PAGE, offset: index * CATALOGUE_PAGE })
-    )
-  );
-  const products = pages.flat();
+  const products: Awaited<ReturnType<typeof getProducts>> = [];
+  for (let page = 0; page < CATALOGUE_PAGES; page++) {
+    const rows = await getProducts({ inStock: true, limit: CATALOGUE_PAGE, offset: page * CATALOGUE_PAGE });
+    products.push(...rows);
+    if (rows.length < CATALOGUE_PAGE) break;
+  }
   catalogueCache = { at: Date.now(), products };
   return products;
 }
 
-/** Only ever built from the signed-in caller's OWN orders. */
-function orderContext(
-  orders: { id: string; status: string; created_at: string; total_amount: number }[]
-) {
-  if (orders.length === 0) return "";
-
-  const lines = orders.map(
-    (order) =>
-      `Order ${order.id.slice(0, 8)} | ${order.status} | placed ${new Date(
-        order.created_at
-      ).toISOString().slice(0, 10)} | ${formatCurrency(order.total_amount)}`
-  );
-
-  return ["", "Your recent orders:", ...lines].join("\n");
-}
-
 export async function POST(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "assistant");
-
-  if (!rateLimit.allowed) {
+  if (!(await checkSharedRateLimit(request, "assistant"))) {
     return NextResponse.json(
       { error: "Too many questions. Please wait a moment and try again." },
       { status: 429 }
@@ -80,18 +61,17 @@ export async function POST(request: NextRequest) {
 
     const { message: question, history = [], language = "en" } = parsed.data;
 
-    // Anonymous visitors may ask about products; order tracking additionally
-    // needs a session, and getOrders() is scoped to that account, so one
-    // customer can never read another's orders through the assistant.
-    const viewer = await authenticateOptional(request);
+    if (/\b(?:track (?:my|an) order|(?:my )?order status|where(?:'s| is) my order)\b/i.test(question)) {
+      return NextResponse.json({
+        reply: language === "my"
+          ? "သင့်အော်ဒါအခြေအနေကို ကြည့်ရန် အကောင့်ဝင်ပြီး My Orders (/orders) သို့ သွားပါ။"
+          : "Sign in and open My Orders (/orders) to view your order status and delivery updates.",
+        products: [],
+        source: "rules",
+      });
+    }
 
-    const [products, orders] = await Promise.all([
-      loadCatalogue(),
-      viewer && viewer.role !== "admin" && viewer.role !== "staff"
-        ? getOrders(viewer, { limit: 5 }).catch(() => [])
-        : Promise.resolve([]),
-    ]);
-
+    const products = await loadCatalogue();
     const rules = assistantReply(question, products);
 
     if (!isGeminiConfigured()) {
@@ -112,14 +92,6 @@ export async function POST(request: NextRequest) {
           "",
           "Catalogue (id | name | brand | category | price | key specs):",
           shortlist.map(catalogueLine).join("\n"),
-          orderContext(
-            orders as {
-              id: string;
-              status: string;
-              created_at: string;
-              total_amount: number;
-            }[]
-          ),
           "",
           `Customer question: ${question}`,
         ].join("\n"),

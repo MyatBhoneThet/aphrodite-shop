@@ -6,7 +6,6 @@ import { FormEvent, useState } from "react";
 import type { CurrentUser } from "../lib/useCurrentUser";
 import { safeNextPath, type SocialProvider } from "../lib/oauth";
 import { useLanguage } from "../lib/language";
-import DeliveryLocationWelcome from "../components/DeliveryLocationWelcome";
 import SocialSignInButtons from "../components/SocialSignIn";
 import AuthShell, {
   authButtonClass,
@@ -53,7 +52,6 @@ export default function LoginForm({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [showDeliveryWelcome, setShowDeliveryWelcome] = useState(false);
   // A message left in the URL by a failed social sign-in is stale as soon as
   // the customer tries the password form instead.
   const [redirectErrorDismissed, setRedirectErrorDismissed] = useState(false);
@@ -92,18 +90,13 @@ export default function LoginForm({
 
       // The session travels in an httpOnly cookie set by the login route;
       // nothing to persist client-side. Admins land on their dashboard
-      // (the login route also set the admin session cookie for them);
-      // Customers see a consent explanation before any browser GPS request.
-      if (user.role === "admin" || user.role === "staff") router.push("/admin/dashboard");
-      else if (requestedNext) router.push(next);
-      else setShowDeliveryWelcome(true);
+      // (the login route also set the admin session cookie for them).
+      router.replace(user.role === "admin" || user.role === "staff" ? "/admin/dashboard" : next);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to login.");
       setIsSubmitting(false);
     }
   }
-
-  if (showDeliveryWelcome) return <DeliveryLocationWelcome />;
 
   return (
     <AuthShell

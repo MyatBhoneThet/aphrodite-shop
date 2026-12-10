@@ -213,19 +213,4 @@ export type AutoSyncStatus = {
 
 export type DeliveryProgressStage = (typeof trackingSteps)[number];
 
-export type AdminPanelId =
-  | "dashboard"
-  | "products"
-  | "orders"
-  | "queue"
-  | "locations"
-  | "support"
-  | "ads"
-  | "wholesale"
-  | "pricing"
-  | "sync"
-  | "staff"
-  | "feedback"
-  | "customers"
-  | "activity"
-  | "security";
+export type { AdminPanelId } from "../lib/staff-permissions";

@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
     // The sign-in alert goes out now for an account that was being held back.
     if (user.mfa.pending) scheduleSignInAlert(request, { ...user.profile, role: user.mfa.realRole as "admin" | "staff" }, "Password + authenticator code");
 
-    return setSessionCookies(NextResponse.json({ ok: true }), session.access_token, { isBackoffice: true });
+    return setSessionCookies(NextResponse.json({ ok: true }), session, { isBackoffice: true });
   } catch (error) {
     return handleRouteError("auth.mfa.verify", error);
   }

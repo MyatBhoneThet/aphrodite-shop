@@ -1,7 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { authenticate } from "@/app/lib/backend";
 import { isApproximatelyInYangon, pickYangonTownship } from "@/app/lib/delivery-country";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { handleRouteError } from "@/app/lib/errors";
+import { readJsonBody } from "@/app/lib/request";
+import { z } from "zod";
+
+const coordinates = z.object({ latitude: z.number(), longitude: z.number() }).strict();
 
 type NominatimResult = {
   display_name?: string;
@@ -23,13 +28,13 @@ function townshipCandidates(address: Record<string, string | undefined>) {
   ];
 }
 
-async function reverseLookup(latitude: number, longitude: number, zoom: number): Promise<NominatimResult> {
+async function reverseLookup(latitude: number, longitude: number): Promise<NominatimResult> {
   const url = new URL("https://nominatim.openstreetmap.org/reverse");
   url.searchParams.set("format", "jsonv2");
   url.searchParams.set("lat", String(latitude));
   url.searchParams.set("lon", String(longitude));
   url.searchParams.set("addressdetails", "1");
-  url.searchParams.set("zoom", String(zoom));
+  url.searchParams.set("zoom", "18");
   // Nominatim may ignore Accept-Language for Myanmar unless the preference
   // is also explicit in the query. English township names match the values
   // in our Yangon selector; road/ward names still fall back to local data.
@@ -42,29 +47,22 @@ async function reverseLookup(latitude: number, longitude: number, zoom: number):
   return (await response.json()) as NominatimResult;
 }
 
-export async function GET(request: NextRequest) {
+export async function POST(request: NextRequest) {
   try {
-    await authenticate(request);
-    const latitude = Number(request.nextUrl.searchParams.get("lat"));
-    const longitude = Number(request.nextUrl.searchParams.get("lng"));
-    if (!isApproximatelyInYangon(latitude, longitude)) {
+    const user = await authenticate(request);
+    const pin = coordinates.safeParse(await readJsonBody(request));
+    if (!pin.success || !isApproximatelyInYangon(pin.data.latitude, pin.data.longitude)) {
       return NextResponse.json({ error: "Place the pin inside Yangon Region." }, { status: 400 });
     }
 
-    // The street-level lookup knows the road but often has no township on
-    // it. Map volunteers record the township at different levels (suburb,
-    // town, municipality, city district), so every one is tried, and if none
-    // matches, a coarser lookup of the same spot is made: that one usually
-    // carries the town or municipality name instead.
-    const detailed = await reverseLookup(latitude, longitude, 18);
-    const address = detailed.address ?? {};
-    let township: string | null = pickYangonTownship(townshipCandidates(address)) ?? null;
-
-    if (!township) {
-      const coarse = await reverseLookup(latitude, longitude, 12).catch(() => null);
-      township = pickYangonTownship(townshipCandidates(coarse?.address ?? {})) ?? null;
+    if (!await checkSharedRateLimit(request, "geocode", { identity: user.id }) ||
+        !await checkSharedRateLimit(request, "geocode-provider", { global: true, limit: 1, windowSeconds: 1 })) {
+      return NextResponse.json({ error: "Address lookup is busy. Enter the recipient’s address manually or try again shortly." }, { status: 429 });
     }
-    const result = detailed;
+
+    const result = await reverseLookup(pin.data.latitude, pin.data.longitude);
+    const address = result.address ?? {};
+    const township = pickYangonTownship(townshipCandidates(address)) ?? null;
     const street = [address.road, address.neighbourhood, address.quarter, address.village]
       .filter((value, index, values): value is string => Boolean(value) && values.indexOf(value) === index)
       .join(", ");
@@ -75,7 +73,7 @@ export async function GET(request: NextRequest) {
         postal_code: address.postcode ?? null,
         formatted: result.display_name ?? null,
       },
-    }, { headers: { "Cache-Control": "private, max-age=300" } });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return handleRouteError("geocode.reverse", error);
   }

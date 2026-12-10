@@ -3,6 +3,9 @@
 import { useLanguage } from "../lib/language";
 
 import { effectiveProductPrice } from "../lib/promotions";
+import { isB2bApproved } from "../lib/b2b-pricing";
+import { authHeaders } from "../lib/client-auth";
+import { useCurrentUser } from "../lib/useCurrentUser";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -15,6 +18,7 @@ import {
   countAvailablePcPartCategories,
   generatePcBuilds,
   type PcBuildInput,
+  type PcBuildPlan,
   type PcBuildPurpose,
 } from "../lib/pc-builder";
 
@@ -126,6 +130,8 @@ function PartThumb({ product, kind, size = "md" }: { product: Product; kind: Exc
 
 export default function PcBuilderPage() {
   const { language, text, t } = useLanguage();
+  const { user } = useCurrentUser();
+  const b2b = isB2bApproved(user);
   const [products, setProducts] = useState<Product[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
@@ -134,6 +140,8 @@ export default function PcBuilderPage() {
   const [purpose, setPurpose] = useState<PcBuildPurpose>(DEFAULT_PC_BUILD_INPUT.purpose);
   const [request, setRequest] = useState<PcBuildInput>(DEFAULT_PC_BUILD_INPUT);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const [advice, setAdvice] = useState<{ key: string; plans: PcBuildPlan[]; explanation: string; source: string } | null>(null);
+  const [advising, setAdvising] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -189,8 +197,8 @@ export default function PcBuilderPage() {
     async function loadProducts() {
       try {
         const loaded: Product[] = [];
-        for (let offset = 0; offset < 500; offset += 100) {
-          const response = await fetch(`/api/products?limit=100&offset=${offset}`, { cache: "no-store" });
+        for (let offset = 0; offset < 10000; offset += 100) {
+          const response = await fetch(`/api/products?sourceSheet=PC%20Parts&limit=100&offset=${offset}`, { cache: "no-store", headers: authHeaders() });
           const data = (await response.json().catch(() => null)) as { products?: Product[]; error?: string } | null;
           if (!response.ok) throw new Error(data?.error ?? "Unable to load the PC-parts catalogue.");
           const page = data?.products ?? [];
@@ -205,9 +213,22 @@ export default function PcBuilderPage() {
       }
     }
     void loadProducts();
-  }, []);
+  }, [user?.id, b2b]);
 
-  const plans = useMemo(() => generatePcBuilds(products, request), [products, request]);
+  const rulePlans = useMemo(() => generatePcBuilds(products, request), [products, request]);
+  const adviceKey = JSON.stringify([request, language, b2b]);
+  const currentAdvice = advice?.key === adviceKey ? advice : null;
+  const plans = currentAdvice?.plans ?? rulePlans;
+  async function improveSuggestions() {
+    setAdvising(true);
+    try {
+      const response = await fetch("/api/pc-builder", { method: "POST", headers: { ...authHeaders(), "Content-Type": "application/json" }, body: JSON.stringify({ ...request, language }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error ?? "Unable to improve suggestions.");
+      setAdvice({ ...data, key: adviceKey });
+    } catch (err) { setError(err instanceof Error ? err.message : "Unable to improve suggestions."); }
+    finally { setAdvising(false); }
+  }
   const pcParts = products.filter((product) => getProductFamily(product) === "pc_part");
   const availableCategories = countAvailablePcPartCategories(products);
 
@@ -344,6 +365,10 @@ export default function PcBuilderPage() {
           <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-black uppercase tracking-wider text-red-600 sm:text-sm">{purposeIcons[request.purpose]} {text("Build ideas")}</p><h2 className="mt-1 text-2xl font-black sm:text-3xl">{t("builder.forPurpose", { purpose: text(purposeLabels[request.purpose]) })}</h2></div><p className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-bold text-zinc-600 sm:px-4 sm:py-2 sm:text-sm">{formatCurrency(request.minimumBudget)} – {formatCurrency(request.maximumBudget)}</p></div>
           {error && <p role="alert" className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700">{text(error)}</p>}
 
+          {!isLoading && <div className="mb-5 rounded-2xl border border-zinc-200 bg-white p-4">
+            <button type="button" onClick={() => void improveSuggestions()} disabled={advising || !plans.some(plan => plan.parts.length)} className="rounded-xl bg-zinc-950 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{advising ? (language === "my" ? "အကြံပြုချက်များ ပြင်ဆင်နေသည်…" : "Reviewing your build options…") : b2b ? text("Refresh suggestions") : (language === "my" ? "AI ဖြင့် အကြံပြုချက်များ တိုးတက်အောင်လုပ်ရန်" : "Improve suggestions with AI")}</button>
+            {currentAdvice && <p role="status" className="mt-3 whitespace-pre-line text-sm leading-6 text-zinc-600">{currentAdvice.source === "b2b" ? text("Suggestions use your B2B prices.") : currentAdvice.source === "gemini+rules" ? currentAdvice.explanation : (language === "my" ? "AI လောလောဆယ်မရနိုင်ပါ။ လက်ရှိပစ္စည်းစာရင်းအပေါ်မူတည်သော အကြံပြုချက်များကို ပြထားသည်။" : "AI is currently unavailable. These suggestions use the current catalogue and compatibility rules.")}</p>}
+          </div>}
           {isLoading ? <div className="space-y-6">{[0, 1].map((key) => <div key={key} className="h-72 animate-pulse rounded-3xl bg-white shadow-sm" />)}</div>
             : plans.length === 0 ? <div className="rounded-3xl bg-white p-10 text-center shadow-sm"><h3 className="text-xl font-black">{text("Not enough recognised PC parts yet")}</h3><p className="mt-2 text-sm text-zinc-500">{text("Sync or add products with categories such as CPU, Motherboard, RAM, GPU, Storage, PSU, Case, and Cooling.")}</p></div>
             : <div className="space-y-6">{plans.map((plan) => {
@@ -370,6 +395,8 @@ export default function PcBuilderPage() {
                         </div>}
                       </div>
                     </details>
+                    {plan.missing.length > 0 && <p role="status" className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm font-bold text-amber-950">{language === "my" ? "မပြည့်စုံသေးသော Build — လိုအပ်သောပစ္စည်းများ:" : "Incomplete build — missing:"} {plan.missing.map(text).join(", ")}. {language === "my" ? "အောက်ပါဈေးနှုန်းတွင် ရှိသောပစ္စည်းများသာ ပါဝင်သည်။" : "The subtotal includes available parts only."}</p>}
+                    {!plan.withinRequestedRange && plan.missing.length === 0 && <p className="mt-3 text-sm font-bold text-amber-800">{language === "my" ? "သတ်မှတ်ထားသော ဘတ်ဂျက်အပိုင်းအခြားအပြင်ဘက် ဖြစ်သည်။" : "This option falls outside your requested budget range."}</p>}
                     <p className="mt-1 text-xs font-bold text-zinc-500">{text(theme.tagline)}</p><h3 className="mt-2 text-2xl font-black tracking-tight sm:text-4xl">{formatCurrency(plan.total)}</h3><p className="text-xs text-zinc-500 sm:text-sm">{t("builder.target", { price: formatCurrency(plan.targetBudget) })}</p>
                   </div>
                   <div className="mt-4 flex flex-wrap gap-2 sm:mt-5">{plan.parts.map((part) => <PartThumb key={`${part.kind}-${part.product.id}`} product={part.product} kind={part.kind} size="sm" />)}</div>

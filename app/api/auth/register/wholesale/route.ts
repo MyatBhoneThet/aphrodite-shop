@@ -1,19 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { registerWholesaleAccount } from "@/app/lib/backend";
 import { handleRouteError } from "@/app/lib/errors";
-import { checkRateLimit } from "@/app/lib/rate-limit";
+import { checkSharedRateLimit } from "@/app/lib/rate-limit";
 import { firstIssueMessage, wholesaleRegisterInputSchema } from "@/app/lib/validation";
 import { readJsonBody } from "@/app/lib/request";
 
 export const runtime = "nodejs";
 
-// Wholesale (B2B) signup. The client still never sends a role: the one-time
+// Wholesale signup. The client still never sends a role: the one-time
 // invite code is the only thing that can grant wholesale pricing, and it is
 // verified and consumed server-side.
 export async function POST(request: NextRequest) {
-  const rateLimit = checkRateLimit(request, "register");
+  const allowed = await checkSharedRateLimit(request, "register");
 
-  if (!rateLimit.allowed) {
+  if (!allowed) {
     return NextResponse.json(
       { error: "Too many registration attempts. Please try again later." },
       { status: 429 }

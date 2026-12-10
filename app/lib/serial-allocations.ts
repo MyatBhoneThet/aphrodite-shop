@@ -7,12 +7,12 @@ export function assignedSerials(units?: readonly AssignedSerial[] | null): Assig
     if (typeof unit.code !== "string" || typeof unit.serialNumber !== "string") return [];
     const code = unit.code.trim(), serialNumber = unit.serialNumber.trim();
     const key = JSON.stringify([code, serialNumber]);
-    if (!code || !serialNumber || seen.has(key)) return [];
+    if (!code || seen.has(key)) return [];
     seen.add(key);
     return [{ code, serialNumber }];
   });
 }
 
 export function serialDescription(unit: AssignedSerial) {
-  return `Code: ${unit.code} · S/N: ${unit.serialNumber}`;
+  return `Code: ${unit.code}${unit.serialNumber ? ` · S/N: ${unit.serialNumber}` : ""}`;
 }

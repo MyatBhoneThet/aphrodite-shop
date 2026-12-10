@@ -1,5 +1,6 @@
+import { readMultipartForm } from "@/app/lib/request";
 import { NextResponse, type NextRequest } from "next/server";
-import { addReturnRequestEvidence, authenticate } from "@/app/lib/backend";
+import { addReturnRequestEvidence, authenticate, MAX_RETURN_VIDEO_BYTES } from "@/app/lib/backend";
 import { handleRouteError } from "@/app/lib/errors";
 import type { ReturnEvidenceKind } from "@/app/lib/supabase";
 
@@ -21,7 +22,7 @@ export async function POST(
   try {
     const user = await authenticate(request);
     const { id } = await context.params;
-    const form = await request.formData();
+    const form = await readMultipartForm(request, MAX_RETURN_VIDEO_BYTES);
     const file = form.get("file");
     const kind = String(form.get("evidence_kind") ?? "other") as ReturnEvidenceKind;
 

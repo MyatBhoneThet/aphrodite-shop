@@ -172,10 +172,13 @@ describe("selling one version", () => {
         if (url.startsWith("https://oauth2.googleapis.com/token")) {
           return Response.json({ access_token: "token" });
         }
+        if (url.includes("fields=sheets.properties")) {
+          return Response.json({ sheets: Object.keys(values).map(sheet => ({ properties: { title: sheet === "Laptops" ? "New & Clearance Laptops" : sheet } })) });
+        }
         if (url.includes("values:batchGet")) {
           return Response.json({
             valueRanges: (Object.keys(values) as (keyof ProductionSheetsValues)[]).map(
-              (sheet) => ({ range: `'${sheet}'!A1:Z100`, values: values[sheet] })
+              (sheet) => ({ range: `'${sheet === "Laptops" ? "New & Clearance Laptops" : sheet}'!A1:Z100`, values: values[sheet] })
             ),
           });
         }
@@ -191,9 +194,9 @@ describe("selling one version", () => {
 
     // Qty is column G. The 256 GB rows are 2, 3 and 5; row 4 is the 512 GB.
     expect(written.map((cell) => cell.range)).toEqual([
-      "'Laptops'!G2",
-      "'Laptops'!G3",
-      "'Laptops'!G5",
+      "'New & Clearance Laptops'!G2",
+      "'New & Clearance Laptops'!G3",
+      "'New & Clearance Laptops'!G5",
     ]);
     expect(update).toMatchObject({ shortfall: 0, sheetQuantityAfter: 1 });
   });

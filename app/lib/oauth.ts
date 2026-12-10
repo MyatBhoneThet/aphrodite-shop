@@ -66,7 +66,7 @@ export const LINE_OAUTH_COOKIE = "aphrodite_line_oauth";
 export const OAUTH_VERIFIER_MAX_AGE_SECONDS = 60 * 10;
 
 /** Where to send the browser after a successful sign-in, when none is given. */
-export const OAUTH_DEFAULT_NEXT_PATH = "/delivery-area";
+export const OAUTH_DEFAULT_NEXT_PATH = "/";
 
 function base64Url(bytes: Uint8Array) {
   let binary = "";

@@ -35,6 +35,7 @@ import {
 } from "../lib/guest-cart";
 
 type LinePricing = {
+  b2b?: true;
   promotional?: boolean;
   quantity: number;
   retailUnitPrice: number;
@@ -140,10 +141,10 @@ export default function CartPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash_on_delivery");
   const [paymentAccount, setPaymentAccount] = useState<PaymentAccountId | null>(null);
   const [deliveryLocation, setDeliveryLocation] = useState<DeliveryPin | null>(null);
-  const [addressByPhone, setAddressByPhone] = useState(false);
+  const [deliveryPinKey, setDeliveryPinKey] = useState(0);
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
   const [selectedAddressId, setSelectedAddressId] = useState("");
-  const [saveAddress, setSaveAddress] = useState(true);
+  const [saveAddress, setSaveAddress] = useState(false);
   const [addressLabel, setAddressLabel] = useState("Home");
   const [isResolvingAddress, setIsResolvingAddress] = useState(false);
   const [addressLookupMessage, setAddressLookupMessage] = useState("");
@@ -181,7 +182,7 @@ export default function CartPage() {
         { total: selectedTotal, units: selectedQuantity, paymentMethod }
       )
     : null;
-  const hasPendingPrices = selectedItems.some((item) => !Number.isFinite(item.product.price) || item.product.price <= 0);
+  const hasPendingPrices = selectedItems.some((item) => !Number.isFinite(item.pricing.unitPrice) || item.pricing.unitPrice <= 0);
   const savedAddressDeliveryEstimate = selectedAddressId && deliveryLocation && shippingCity
     ? estimateDelivery(deliveryLocation.latitude, deliveryLocation.longitude, shippingCity)
     : null;
@@ -360,25 +361,26 @@ export default function CartPage() {
     setAddressLine2(address.address_line2 ?? "");
     setShippingCity(address.township);
     setPostalCode(address.postal_code ?? "");
-    setDeliveryLocation({
+    setDeliveryLocation(address.latitude === null || address.longitude === null ? null : {
       latitude: address.latitude,
       longitude: address.longitude,
       accuracy_m: address.accuracy_m,
       captured_at: new Date().toISOString(),
     });
-    setAddressByPhone(false);
+    setDeliveryPinKey((key) => key + 1);
+    setAddressLookupMessage("");
     setSaveAddress(false);
   }
 
   async function resolvePinAddress(pin: DeliveryPin) {
-    setAddressByPhone(false);
     setSelectedAddressId("");
-    setSaveAddress(true);
     setIsResolvingAddress(true);
     setAddressLookupMessage("Finding the street and township from your pin…");
     try {
-      const response = await fetch(`/api/geocode/reverse?lat=${encodeURIComponent(pin.latitude)}&lng=${encodeURIComponent(pin.longitude)}`, {
-        headers: authHeaders(),
+      const response = await fetch("/api/geocode/reverse", {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ latitude: pin.latitude, longitude: pin.longitude }),
         cache: "no-store",
       });
       const data = await response.json() as { address?: { address_line2?: string | null; township?: string | null; postal_code?: string | null } };
@@ -405,13 +407,7 @@ export default function CartPage() {
     }
   }
 
-  function handlePinChange(pin: DeliveryPin | null) {
-    setDeliveryLocation(pin);
-    if (pin) setAddressByPhone(false);
-  }
-
   async function persistCurrentAddress() {
-    if (!deliveryLocation) throw new Error("Place and confirm the delivery pin first.");
     if (!shippingName.trim() || !shippingPhone.trim() || !addressLine1.trim() || !shippingCity) {
       throw new Error("Complete the recipient, phone, house details, and Yangon township before saving.");
     }
@@ -423,8 +419,8 @@ export default function CartPage() {
         label: addressLabel.trim(), recipient_name: shippingName.trim(), phone: shippingPhone.trim(),
         address_line1: addressLine1.trim(), address_line2: addressLine2.trim() || null,
         township: shippingCity, postal_code: postalCode.trim() || null,
-        latitude: deliveryLocation.latitude, longitude: deliveryLocation.longitude,
-        accuracy_m: deliveryLocation.accuracy_m, is_default: savedAddresses.length === 0,
+        latitude: deliveryLocation?.latitude ?? null, longitude: deliveryLocation?.longitude ?? null,
+        accuracy_m: deliveryLocation?.accuracy_m ?? null, is_default: savedAddresses.length === 0,
       }),
     });
     const saved = await saveResponse.json().catch(() => null) as { address?: SavedAddress; error?: string } | null;
@@ -441,7 +437,7 @@ export default function CartPage() {
     setError("");
     try {
       const saved = await persistCurrentAddress();
-      setAddressSaveMessage(`${saved.label} saved${saved.is_default ? " as your default address" : ""}. The delivery estimate is now shown for every product in this order and across the store.`);
+      setAddressSaveMessage(`${saved.label} saved${saved.is_default ? " as your default address" : ""}.`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Unable to save this address.");
     } finally {
@@ -649,16 +645,11 @@ export default function CartPage() {
       return;
     }
 
-    if (!deliveryLocation && !addressByPhone) {
-      setError("Confirm a delivery map pin, or request written-address confirmation by phone.");
-      return;
-    }
-
     setError("");
     setIsPlacingOrder(true);
 
     try {
-      if (saveAddress && !selectedAddressId && deliveryLocation) {
+      if (saveAddress && !selectedAddressId) {
         await persistCurrentAddress();
       }
       const orderPayload = {
@@ -781,10 +772,11 @@ export default function CartPage() {
       <div className="min-w-0">
         <p className="text-sm font-bold leading-5 sm:text-base">{item.product.name}</p>
         <ProductGradeBadge product={item.product} />
-        {item.product.price > 0
+        {item.pricing.unitPrice > 0
           ? <ProductPrice price={item.pricing.unitPrice} regularPrice={item.pricing.retailUnitPrice} />
           : <p className="font-bold text-zinc-500">{text("Price pending")}</p>}
         {item.product.price > 0 && (item.pricing.tierMinQuantity || item.pricing.promotional) && <p className="mt-1 text-xs font-semibold text-green-700">{item.pricing.label} · {text("save")} {formatCurrency(item.pricing.savings)}</p>}
+        {item.pricing.b2b && <p className="mt-1 text-xs font-semibold text-zinc-500">{text("B2B price")}</p>}
         {item.product.price > 0 && item.pricing.nextTier && !checkoutMode && <p className="mt-1 text-xs text-zinc-500">{text("Add")} {item.pricing.nextTier.unitsAway} {text("more to pay")} {formatCurrency(item.pricing.nextTier.unitPrice)}/{text("unit")}</p>}
         <DeliveryEstimateBadge estimate={savedAddressDeliveryEstimate} product={item.product} compact mobileDense />
         {!checkoutMode && <div className="mt-1.5 flex items-center gap-1.5 sm:mt-2 sm:gap-2">
@@ -946,14 +938,20 @@ export default function CartPage() {
                 <Link href="/login?next=/cart" className="block w-full rounded-xl bg-red-600 px-4 py-3 text-center text-sm font-bold text-white hover:bg-red-700 sm:px-5 sm:py-4 sm:text-base">{text("Log in to check out")}</Link>
                 <Link href="/register" className="block w-full rounded-xl border border-zinc-300 bg-white px-4 py-3 text-center text-sm font-bold hover:border-red-500 hover:text-red-600 sm:px-5 sm:text-base">{text("Create an account")}</Link>
                 <p className="text-xs leading-5 text-zinc-500">{text("Your items are saved on this device. Log in to place your order and they will move into your account cart.")}</p>
-                <p className="text-xs leading-5 text-zinc-400">{text("These are retail prices. Wholesale prices apply after you log in with an approved business account.")}</p>
+                <p className="text-xs leading-5 text-zinc-400">{text("Sign in with an approved Wholesale or B2B account to see your prices.")}</p>
               </div> : !checkoutMode ? <button type="button" onClick={continueToCheckout} disabled={selectedItemIds.size === 0 || hasPendingPrices} className="mt-4 w-full rounded-xl bg-red-600 px-4 py-3 text-sm font-bold text-white disabled:bg-zinc-400 sm:mt-6 sm:px-5 sm:py-4 sm:text-base">{text("Checkout selected items")}</button> : <form onSubmit={handleCheckout} className="mt-6 space-y-4">
                 {savedAddresses.length > 0 && <div>
                   <label htmlFor="saved-address" className="mb-1 block text-sm font-semibold">Saved address</label>
                   <select id="saved-address" value={selectedAddressId} onChange={(event) => {
                     const address = savedAddresses.find((item) => item.id === event.target.value);
                     if (address) applySavedAddress(address);
-                    else { setSelectedAddressId(""); setSaveAddress(true); }
+                    else {
+                      setSelectedAddressId("");
+                      setDeliveryLocation(null);
+                      setDeliveryPinKey((key) => key + 1);
+                      setAddressLookupMessage("");
+                      setSaveAddress(false);
+                    }
                   }} className="w-full rounded-xl border bg-white px-4 py-3 outline-none focus:border-red-500">
                     <option value="">Use a new address</option>
                     {savedAddresses.map((address) => <option key={address.id} value={address.id}>{address.label}{address.is_default ? " (Default)" : ""} — {address.township}</option>)}
@@ -1061,14 +1059,10 @@ export default function CartPage() {
                   </div>
                 </fieldset>
 
-                <DeliveryPinPicker value={deliveryLocation} onChange={handlePinChange} onPinPlaced={resolvePinAddress} addressLookupStatus={addressLookupMessage} showDeliveryEstimate />
+                <DeliveryPinPicker key={deliveryPinKey} value={deliveryLocation} onChange={setDeliveryLocation} onPinPlaced={resolvePinAddress} addressLookupStatus={addressLookupMessage} showDeliveryEstimate />
                 {isResolvingAddress && <span className="sr-only" role="status">Finding the street and township from your pin…</span>}
-                {!deliveryLocation && <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
-                  <input type="checkbox" required checked={addressByPhone} onChange={(event) => setAddressByPhone(event.target.checked)} className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-red-600" />
-                  <span>{t("cart.noPin")}</span>
-                </label>}
 
-                {!selectedAddressId && deliveryLocation && <fieldset className="rounded-2xl border border-zinc-200 bg-white p-4">
+                {!selectedAddressId && <fieldset className="rounded-2xl border border-zinc-200 bg-white p-4">
                   <label className="flex cursor-pointer items-start gap-3 text-sm font-semibold">
                     <input type="checkbox" checked={saveAddress} onChange={(event) => setSaveAddress(event.target.checked)} className="mt-1 h-4 w-4 accent-red-600" />
                     <span>Save this to My addresses{savedAddresses.length === 0 ? " as my default address" : ""}</span>

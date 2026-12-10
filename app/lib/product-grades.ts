@@ -9,14 +9,15 @@ export const PRODUCT_GRADES = {
 
 export type ProductGrade = keyof typeof PRODUCT_GRADES;
 
-export function availableProductGrade(product: Pick<Product, "type" | "stock" | "fullSpecs">): ProductGrade | null {
-  const condition = product.fullSpecs?.condition;
-  if (product.type !== "laptop" || product.stock !== "In Stock" || typeof condition !== "string") return null;
-
-  const grade = condition.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+export function normalizeLaptopCondition(condition: string) {
+  return condition.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+    .replace(/\bbrandnew\b/g, "brand new")
     .replace(/\bclearnace\b/g, "clearance");
+}
 
-  switch (grade) {
+export function classifyLaptopCondition(condition: unknown): ProductGrade | null {
+  if (typeof condition !== "string") return null;
+  switch (normalizeLaptopCondition(condition)) {
     case "brand new":
     case "brand new official":
       return "brand-new";
@@ -26,6 +27,7 @@ export function availableProductGrade(product: Pick<Product, "type" | "stock" | 
     case "brand new clearance":
     case "brand new clearance sale":
     case "brand new clearance sales":
+    case "commercial brand new clearance":
       return "new-clearance";
     case "brand new clearance sale b":
     case "brand new clearance sales b":
@@ -33,10 +35,17 @@ export function availableProductGrade(product: Pick<Product, "type" | "stock" | 
     case "clearance sales b":
     case "clearance grade b":
     case "grade b clearance":
+    case "brand new clearance b":
+    case "commercial brand new clearance b":
       return "clearance-b";
     default:
       return null;
   }
+}
+
+export function availableProductGrade(product: Pick<Product, "type" | "stock" | "fullSpecs">): ProductGrade | null {
+  return product.type === "laptop" && product.stock === "In Stock"
+    ? classifyLaptopCondition(product.fullSpecs?.condition) : null;
 }
 
 export function availableProductGrades(products: Product[]): ProductGrade[] {

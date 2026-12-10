@@ -15,7 +15,7 @@ The browser calls only same-origin `/api/*` routes. `app/lib/backend.ts` contain
 
 ## Prerequisites
 
-- Node.js 20 or newer
+- Node.js 22 LTS or newer
 - npm (use the committed `package-lock.json`)
 - A Supabase project
 - Docker with Compose, optional
@@ -134,7 +134,7 @@ For horizontally scaled self-hosting, replace the in-memory login limiter with a
 
 Laptop inventory uses the **Laptops** tab (`gid=1998106105`) in the shared workbook, replacing **Laptops1**. Each row is one physical laptop identified by **Code + SN**, even when several rows share a model and specifications. **QTY** must be `0` (unavailable) or `1` (available); other stock-status columns do not override it. Matching model/specification/condition rows share one purchasable product; its stock is the sum of available serial rows. Checkout atomically reserves random distinct Code/SN units, records them on the order line, and changes exactly those QTY cells from 1 to 0. A quantity of two receives two serials. Cancellations restore those exact units. Admin stock totals cannot exceed the number of physical rows. Code/SN identities remain stable when rows move. Enter new individual units with their Code and SN in the sheet; the admin form also accepts `code` and `serialNumber` in its full specifications JSON.
 
-**Retail Price** supplies the displayed customer price in MMK. **Wholesale & SI Price update** supplies eligible wholesale customers' fixed price from one unit. **B2B Price update** is reserved for later and never substitutes for either price. Apply `supabase/migrations/20261110060156_laptop_unit_wholesale.sql` before syncing this layout. It retains the existing three-unit minimum for other sheet products and the existing approved-business/active-price-list eligibility rules. Also apply `supabase/migrations/20261110070823_pooled_laptop_serial_checkout.sql` for pooled stock and atomic serial allocation. A sync replaces the former serial listings with shared model/specification pools; old product URLs and regular carts are linked to their pool. Private serial inventory is stored in products.sheet_units; buyers see only the public available quantity and the serials assigned to their own order. Pending sheet writes are retried by sync without reintroducing sold serials. Run **Dry Run** to review that replacement first.
+**Retail Price** supplies the displayed customer price in MMK. **Wholesale & SI Price update** supplies eligible wholesale customers' fixed price from one unit. **B2B Price update** supplies the private unit price for approved B2B customers. An empty B2B price falls back to the regular retail price. Apply `supabase/migrations/20261110060156_laptop_unit_wholesale.sql` before syncing this layout. It retains the existing three-unit minimum for other sheet products and the existing approved-business/active-price-list eligibility rules. Also apply `supabase/migrations/20261110070823_pooled_laptop_serial_checkout.sql` for pooled stock and atomic serial allocation. A sync replaces the former serial listings with shared model/specification pools; old product URLs and regular carts are linked to their pool. Private serial inventory is stored in products.sheet_units; buyers see only the public available quantity and the serials assigned to their own order. Pending sheet writes are retried by sync without reintroducing sold serials. Run **Dry Run** to review that replacement first.
 
 **Specs ( Details )** splits on `/` (or the legacy bullet separator) into processor, RAM, storage, graphics, and display. **Warranty** and **Grade** supply warranty and condition. The former laptop column layout remains readable for compatibility.
 
@@ -142,7 +142,19 @@ Promotion prices are temporarily paused by `PROMOTION_PRICES_ENABLED` in `app/li
 
 Storefront cards collapse duplicate products within each source tab and category when brand, name, specifications, and condition match. Serial numbers, codes, photos, and pricing metadata do not create duplicate cards. Laptop cards link to the shared pool; other duplicates link to an available, priced record. Physical serial identities and checkout allocations remain separate. Catalogue counts and pagination count the visible listings. Existing specification variants continue to share their model card.
 
+#### B2B accounts
+
+Apply `supabase/migrations/20261209000000_separate_b2b_accounts.sql` before deploying the B2B code, then let the next inventory sync import the B2B prices. In **Admin → B2B accounts**, select **Include retail customers**, find the customer and grant access. Admins can suspend, reactivate or revoke access. Staff with the B2B permission can view B2B accounts. Use the Wholesale panel for wholesale invitations, tiers and terms.
+
 Configure the Google service-account email and private key, share the APD Sheet with that email, apply the database migrations, and use **Admin → Google Sheet Sync**. The shared spreadsheet ID is built in; `GOOGLE_SHEETS_SPREADSHEET_ID` is only needed to override it. **Dry Run** parses, groups, and validates without writing; **Sync Products** performs a batched source-key upsert after an authenticated administrator check. The storefront loads the complete catalogue in pages and separates laptops, accessories, and PC parts.
+
+### Product Image Sheet
+
+Set `GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID` to the ID of the photo workbook (`1CqxvxZlEa18RWeNregf-OXDCS1aaeLdsL0RjPkThmj4` for the Aphrodite Image Sheet). For Cloud Build, set the `_GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID` substitution. Give the existing Google Sheets service account Viewer access to that workbook. The **Laptops**, **Accessories**, and **PC Components** tabs use the headers **Model No**, **Front**, **Back**, **Left Side**, **Right Side**, **Open / Top**, and **Detail** in `A1:G1`. Additional columns named **Photo Link 1**, **Photo Link 2**, and so on also work.
+
+Paste Google Drive file links or direct public HTTPS image URLs into the photo cells. For Drive links, set `GOOGLE_DRIVE_PHOTO_FOLDER_ID` to the dedicated photo folder shared with the sync service account. The sync copies JPG, PNG, and WebP files up to 5 MB from that folder or its subfolders into the storefront’s photo storage. Square, portrait, and landscape photos fit the product cards and gallery at their original proportions. Inventory sync matches the photo row to the inventory Model No. within the corresponding tab, ignoring letter case and extra spacing. For in-stock and Coming Soon products, the first filled angle becomes the cover and existing photos follow the linked gallery. For Clearance Grade B laptops with a manually managed gallery, those photos come first. Missing links leave the regular gallery available. If the image workbook cannot be read or a model appears more than once, the sync keeps its last saved linked photos and reports a warning.
+
+Use **Admin → Google Sheet Sync → Dry Run** to check workbook access and **Sync Products** to publish. The automatic inventory sync also applies photo-only changes. The existing inventory workbook must pass its normal sync validation.
 
 ## Instant help assistant (optional Gemini)
 

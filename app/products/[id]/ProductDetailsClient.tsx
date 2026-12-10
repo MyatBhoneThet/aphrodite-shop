@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Product, UserRole } from "../../data/products";
+import { isComingSoonProduct, type Product } from "../../data/products";
 import ProductPrice from "../../components/ProductPrice";
 import ProductGradeBadge from "../../components/ProductGradeBadge";
-import { availableProductGrade, PRODUCT_GRADES } from "../../lib/product-grades";
+import LaptopConditionPicker from "../../components/LaptopConditionPicker";
+import { classifyLaptopCondition } from "../../lib/product-grades";
+import type { LaptopOffer } from "../../lib/laptop-offers";
 import ProductShare from "../../components/ProductShare";
 import { effectiveProductPrice } from "../../lib/promotions";
 import ProductGallery from "../../components/ProductGallery";
@@ -25,6 +27,7 @@ import { useCurrentUser } from "../../lib/useCurrentUser";
 import { useLanguage } from "../../lib/language";
 import { useDeliveryEstimate } from "../../lib/useDeliveryEstimate";
 import DeliveryEstimateBadge from "../../components/DeliveryEstimateBadge";
+import { APHRODITE_BRANCHES, telHref } from "../../lib/contact-info";
 import {
   addGuestLine,
   readGuestCart,
@@ -34,6 +37,7 @@ import {
 type PublicTier = { minQuantity: number; unitPrice: number };
 
 type Pricing = {
+  b2b?: true;
   promotional?: boolean;
   quantity: number;
   retailUnitPrice: number;
@@ -52,6 +56,7 @@ export type ProductResponse = {
   wholesale: boolean;
   relatedProducts: Product[];
   variants?: ProductVariantOption[];
+  conditionOffers?: LaptopOffer[];
 };
 
 export default function ProductDetailsClient({
@@ -73,6 +78,7 @@ export default function ProductDetailsClient({
   const [quantity, setQuantity] = useState(1);
   const [relatedProducts, setRelatedProducts] = useState<Product[]>(initial?.relatedProducts ?? []);
   const [variants, setVariants] = useState<ProductVariantOption[]>(initial?.variants ?? []);
+  const [conditionOffers, setConditionOffers] = useState<LaptopOffer[]>(initial?.conditionOffers ?? []);
   const [isLoading, setIsLoading] = useState(!initial);
   const [isWishlisted, setIsWishlisted] = useState(false);
   const [wishlistItemId, setWishlistItemId] = useState<string | null>(null);
@@ -104,6 +110,7 @@ export default function ProductDetailsClient({
         setProduct(null);
         setRelatedProducts([]);
         setVariants([]);
+        setConditionOffers([]);
         setIsLoading(false);
         return;
       }
@@ -117,6 +124,7 @@ export default function ProductDetailsClient({
       setIsWholesale(data.wholesale);
       setRelatedProducts(data.relatedProducts);
       setVariants(data.variants ?? []);
+      setConditionOffers(data.conditionOffers ?? []);
       setIsLoading(false);
     }
 
@@ -127,7 +135,7 @@ export default function ProductDetailsClient({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [productId, quantity]);
+  }, [productId, quantity, currentUser?.id, currentUser?.role, currentUser?.b2b_status]);
 
   // How many of this product are already in the cart, so it is visible
   // before anyone presses the button again.
@@ -239,8 +247,6 @@ export default function ProductDetailsClient({
     recentlyViewedRole,
   ]);
 
-  const userRole: UserRole = currentUser?.role ?? "normal";
-
   const specification = useMemo(
     () => (product ? getProductSpecifications(product) : null),
     [product]
@@ -275,7 +281,8 @@ export default function ProductDetailsClient({
     );
   }
 
-  const displayPrice = pricing?.unitPrice ?? product.price;
+  const displayPrice = pricing?.unitPrice ?? effectiveProductPrice(product);
+  const comingSoon = isComingSoonProduct(product);
   const isChangingVariant = product.id !== productId;
   // With version buttons, the title is the model and the selected button says which version.
   const modelName =
@@ -417,19 +424,27 @@ export default function ProductDetailsClient({
               {modelName}
             </h1>
 
-            <p className="mt-3 text-sm text-zinc-500 sm:mt-4 sm:text-lg">{text(product.category)}</p>
+            {product.fullSpecs.modelNumber && (
+              <p className="mt-1.5 break-words text-xs text-zinc-500 sm:text-sm">({product.fullSpecs.modelNumber})</p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 sm:mt-4">
+              <p className="text-sm text-zinc-500 sm:text-lg">{text(product.category)}</p>
+              <ProductGradeBadge product={product} />
+            </div>
 
             <p
               className={`mt-4 inline-block rounded-full px-3 py-1.5 text-xs font-bold sm:mt-5 sm:px-4 sm:py-2 sm:text-sm ${
                 product.stock === "In Stock"
                   ? "bg-green-100 text-green-700"
-                  : "bg-red-100 text-red-700"
+                  : comingSoon ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-700"
               }`}
             >
               {product.availableQuantity != null && product.stock === "In Stock"
                 ? `${product.availableQuantity} ${text("In Stock")}`
-                : text(product.stock)}
+                : comingSoon ? text("Coming Soon") : text(product.stock)}
             </p>
+
+            <LaptopConditionPicker offers={conditionOffers} productId={productId} />
 
             {variants.length > 1 && (
               <div className="mt-5 sm:mt-6">
@@ -462,7 +477,6 @@ export default function ProductDetailsClient({
                         }`}
                       >
                         <span className="block text-sm font-bold leading-5 sm:text-base sm:leading-normal">{option.label}</span>
-                        {option.grade && <span className="block text-xs font-semibold text-zinc-700">{text(PRODUCT_GRADES[option.grade].label)}</span>}
                         <span
                           className={`mt-0.5 block text-[11px] font-semibold sm:mt-1 sm:text-xs ${
                             soldOut ? "text-red-600" : "text-zinc-500"
@@ -479,9 +493,9 @@ export default function ProductDetailsClient({
             )}
 
             <div className={`mt-6 sm:mt-8 ${isChangingVariant ? "opacity-50" : ""}`}>
-              <ProductGradeBadge product={product} />
-              <ProductPrice price={product.price > 0 ? displayPrice : 0} regularPrice={product.price} large />
-              {availableProductGrade(product) === "clearance-b" && (
+              <ProductPrice price={displayPrice} regularPrice={product.price} large />
+              {pricing?.b2b && <p className="mt-2 text-sm font-semibold text-zinc-500">{text("B2B price")}</p>}
+              {product.type === "laptop" && product.stock === "In Stock" && classifyLaptopCondition(product.fullSpecs.condition) === "clearance-b" && (
                 <p className="mt-2 text-sm text-zinc-600">{text("Contact us for details about this unit’s condition.")}</p>
               )}
               {pricing?.tierMinQuantity && <p className="mt-2 text-sm font-semibold text-zinc-500">{pricing.label}</p>}
@@ -510,7 +524,7 @@ export default function ProductDetailsClient({
 
               <DeliveryEstimateBadge estimate={deliveryEstimate} product={product} />
 
-              <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2 sm:mt-5 sm:gap-x-3 sm:gap-y-3">
+              {!comingSoon && <div className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-2 sm:mt-5 sm:gap-x-3 sm:gap-y-3">
                 <span className="shrink-0 text-xs font-semibold sm:text-sm">{t("detail.quantity")}</span>
                 <div className="flex shrink-0 items-center gap-2">
                   <button
@@ -546,7 +560,7 @@ export default function ProductDetailsClient({
                   </button>
                 </div>
 
-                {product.price > 0 && pricing && (
+                {displayPrice > 0 && pricing && (
                   // On a phone the total drops to its own line instead of squeezing the stepper.
                   <span className="w-full text-xs text-zinc-500 sm:w-auto sm:text-sm">
                     {text("Total:")}{" "}
@@ -560,7 +574,7 @@ export default function ProductDetailsClient({
                     )}
                   </span>
                 )}
-              </div>
+              </div>}
 
               {product.price > 0 && isWholesale && product.tiers && product.tiers.length > 0 && (
                 <div className="mt-6 overflow-hidden rounded-2xl border">
@@ -588,7 +602,7 @@ export default function ProductDetailsClient({
                             1–{(product.tiers[0]?.minQuantity ?? 2) - 1}
                           </td>
                           <td className="px-4 py-2">{formatProductPrice(effectiveProductPrice(product))}</td>
-                          <td className="px-4 py-2 text-zinc-500">{effectiveProductPrice(product) < product.price ? t("product.promotionalPrice") : t("detail.retail")}</td>
+                          <td className="px-4 py-2 text-zinc-500">{pricing?.b2b ? text("B2B price") : effectiveProductPrice(product) < product.price ? t("product.promotionalPrice") : t("detail.retail")}</td>
                         </tr>
                       )}
                       {product.tiers.map((tier, index) => {
@@ -622,17 +636,22 @@ export default function ProductDetailsClient({
             </div>
 
             {!isChangingVariant && <div className="mt-6 flex flex-wrap gap-2 sm:mt-8 sm:gap-3">
-              <button
+              {comingSoon ? (
+                <a href={telHref(APHRODITE_BRANCHES[0].phones[0])}
+                  className="inline-flex min-h-11 items-center rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 sm:px-7 sm:py-3 sm:text-base">
+                  {text("Contact staff")}
+                </a>
+              ) : <button
                 type="button"
                 onClick={() => void addToCart(product)}
-                disabled={product.stock === "Out of Stock" || product.price <= 0 || userStatus === "checking" || isAdding}
+                disabled={product.stock === "Out of Stock" || displayPrice <= 0 || userStatus === "checking" || isAdding}
                 className={`hidden min-h-11 rounded-lg px-3 py-2 text-xs font-semibold text-white transition-colors disabled:bg-zinc-400 sm:px-7 sm:py-3 sm:text-base lg:inline-flex lg:items-center ${justAdded ? "bg-emerald-600" : "bg-red-600"}`}>
                 {isAdding
                   ? text("Adding…")
                   : justAdded
                     ? `✓ ${text("Added to cart")}`
-                    : product.price <= 0 ? t("detail.pricePending") : t("detail.addToCart")}
-              </button>
+                    : displayPrice <= 0 ? t("detail.pricePending") : t("detail.addToCart")}
+              </button>}
               <button type="button" onClick={() => void toggleWishlist(product)}
                 className="min-h-11 rounded-lg border px-3 py-2 text-xs font-semibold sm:px-7 sm:py-3 sm:text-base">
                 {isWishlisted ? text("♥ Saved") : text("♡ Add to Wishlist")}
@@ -728,11 +747,10 @@ export default function ProductDetailsClient({
 
                   <h3 className="mt-3 flex-1 text-sm font-medium leading-5 sm:mt-4 sm:text-base sm:leading-normal">{item.name}</h3>
 
-                  <div className="mt-4">
-                    <ProductGradeBadge product={item} />
-                    <ProductPrice price={effectiveProductPrice(item)} regularPrice={item.price} />
-                  </div>
-                  <DeliveryEstimateBadge estimate={deliveryEstimate} product={item} compact />
+                  <div className="mt-4"><ProductPrice price={effectiveProductPrice(item)} regularPrice={item.price} /></div>
+                  {isComingSoonProduct(item) ? (
+                    <p className="mt-2 text-xs font-semibold text-amber-800">{text("Coming Soon")} · {text("Contact staff")}</p>
+                  ) : <DeliveryEstimateBadge estimate={deliveryEstimate} product={item} compact />}
                 </Link>
               ))}
             </div>
@@ -742,7 +760,7 @@ export default function ProductDetailsClient({
 
       {/* Phones and tablets: the price and Add to cart stay on screen, because
           the photo gallery pushes the in-page button well below the fold. */}
-      {!isChangingVariant && (
+      {!isChangingVariant && !comingSoon && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-200 bg-white/95 px-4 pt-2 shadow-[0_-8px_24px_-12px_rgba(0,0,0,0.25)] backdrop-blur [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
           {cartMessage && (
             <p role="status" className="mb-2 truncate text-xs font-semibold text-zinc-700">
@@ -767,7 +785,7 @@ export default function ProductDetailsClient({
                 {quantity > 1 ? `${quantity} × ` : ""}{modelName}
               </p>
               <p className="truncate text-lg font-black leading-tight text-red-600">
-                {product.price > 0
+                {displayPrice > 0
                   ? formatCurrency(pricing?.lineTotal ?? displayPrice * quantity)
                   : text("Price pending")}
               </p>
@@ -775,7 +793,7 @@ export default function ProductDetailsClient({
             <button
               type="button"
               onClick={() => void addToCart(product)}
-              disabled={product.stock === "Out of Stock" || product.price <= 0 || userStatus === "checking" || isAdding}
+              disabled={product.stock === "Out of Stock" || displayPrice <= 0 || userStatus === "checking" || isAdding}
               className={`min-h-12 shrink-0 rounded-xl px-6 text-sm font-bold text-white transition-colors disabled:bg-zinc-400 ${justAdded ? "bg-emerald-600" : "bg-red-600"}`}
             >
               {isAdding
@@ -784,7 +802,7 @@ export default function ProductDetailsClient({
                   ? `✓ ${text("Added to cart")}`
                   : product.stock === "Out of Stock"
                     ? text("Out of stock")
-                    : product.price <= 0
+                    : displayPrice <= 0
                       ? t("detail.pricePending")
                       : t("detail.addToCart")}
             </button>

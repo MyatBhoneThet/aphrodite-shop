@@ -10,7 +10,7 @@ export const NEAR_DELIVERY_RADIUS_KM = 15;
 
 export type DeliveryEstimate = {
   minDays: 2 | 3 | 10;
-  maxDays: 3 | 5 | 10;
+  maxDays: 2 | 3 | 5 | 10;
   distanceKm: number;
   township: string;
 };
@@ -38,13 +38,25 @@ export function estimateDelivery(latitude: number, longitude: number, township: 
     : { minDays: 3, maxDays: 5, distanceKm, township };
 }
 
-/** Bangkok stock needs ten days; local stock uses the saved destination. */
-export function productDeliveryEstimate(product: Pick<Product, "fullSpecs"> | undefined, destination: DeliveryEstimate | null): DeliveryEstimate | null {
+export type DeliveryEstimateProduct = Pick<Product, "fullSpecs"> & Partial<Pick<Product, "type" | "stock" | "sourceSheet">>;
+
+export function productDeliveryEstimate(product: DeliveryEstimateProduct | undefined, destination: DeliveryEstimate | null): DeliveryEstimate | null {
   const locations = product?.fullSpecs.deliveryStockLocations ?? [];
   const available = locations.filter(location => location.quantity > 0);
+  const fixedEstimate = (days: 2 | 10): DeliveryEstimate => ({
+    minDays: days, maxDays: days, distanceKm: destination?.distanceKm ?? 0, township: destination?.township ?? "",
+  });
+  if (product?.type === "laptop" || product?.sourceSheet === "Accessories" || product?.sourceSheet === "PC Parts") {
+    if (product.stock !== "In Stock") return null;
+    // Checkout can assign any available serial, so use the longer estimate
+    // when the same model is stocked both locally and in Bangkok.
+    if (available.some(location => /^bkk$/i.test(location.status.trim()))) return fixedEstimate(10);
+    if (available.some(location => /^(ygn\s+apd|main\s*warehouse)$/i.test(location.status.trim()))) return fixedEstimate(2);
+    return null;
+  }
   const relevant = available.length ? available : locations;
   if (relevant.some(location => /\bbkk\b/i.test(location.status))) {
-    return { minDays: 10, maxDays: 10, distanceKm: destination?.distanceKm ?? 0, township: destination?.township ?? "" };
+    return fixedEstimate(10);
   }
   return destination;
 }

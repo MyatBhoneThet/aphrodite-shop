@@ -104,6 +104,7 @@ function reasonsFor(
   answers: QuizAnswers
 ) {
   const reasons = metrics
+    .filter(metric => metricValue(product, metric) !== null)
     .map((metric) => metricEvidence(product, metric))
     .filter(Boolean)
     .slice(0, 3);
@@ -128,7 +129,7 @@ export function recommendLaptops(
   const priced = products.filter(
     (product) => getProductFamily(product) === "laptop" && effectiveProductPrice(product) > 0
   );
-  const available = priced.filter((product) => product.stock === "In Stock");
+  const available = priced.filter((product) => product.stock === "In Stock" && (product.availableQuantity == null || product.availableQuantity > 0));
   const candidates = available.length > 0 ? available : priced;
 
   if (available.length === 0 && priced.length > 0) {
@@ -208,11 +209,12 @@ export function recommendLaptops(
       (inBudget(effectiveProductPrice(product), answers) ? 2 : 0) +
       (screenMatches(metricValue(product, "screen"), answers.screen) ? 1 : 0);
 
-    return { product, fit, tier };
+    const meetsFloor = !useCase.floor || (metricValue(product, useCase.floor.metric) ?? -Infinity) >= useCase.floor.value;
+    return { product, fit, tier, meetsFloor };
   });
 
   scored.sort(
-    (left, right) => right.tier - left.tier || right.fit - left.fit
+    (left, right) => right.tier - left.tier || Number(right.meetsFloor) - Number(left.meetsFloor) || right.fit - left.fit
   );
 
   // Being the best of an unsuitable bunch is not a recommendation.
@@ -256,6 +258,7 @@ export function recommendLaptops(
       caveats.push("different screen size");
     }
     if (entry.product.stock !== "In Stock") caveats.push("out of stock");
+    if (useCase.floor && (metricValue(entry.product, useCase.floor.metric) ?? -Infinity) < useCase.floor.value) caveats.push(`Does not meet the recommended ${useCase.floor.metric} level for this use`);
 
     return {
       product: entry.product,
@@ -272,4 +275,12 @@ export function recommendLaptops(
     inBudgetCount: withinBudget.length,
     consideredCount: candidates.length,
   };
+}
+
+
+/** Hard preference ordering which AI cannot override. */
+export function laptopMatchPriority(product: Product, answers: QuizAnswers) {
+  const useCase=USE_CASES.find(entry=>entry.id===answers.use)??USE_CASES[0];
+  const meetsFloor=!useCase.floor||(metricValue(product,useCase.floor.metric)??-Infinity)>=useCase.floor.value;
+  return Number(inBudget(effectiveProductPrice(product),answers))*4 + Number(screenMatches(metricValue(product,"screen"),answers.screen))*2 + Number(meetsFloor);
 }

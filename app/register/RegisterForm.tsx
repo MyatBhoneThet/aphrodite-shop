@@ -100,7 +100,7 @@ export default function RegisterForm({
         setPassword("");
         setSuccess(
           isWholesale
-            ? "Business account created. Check your email and verify the address, then sign in to see your wholesale prices."
+            ? "Wholesale account created. Verify your email, then sign in to see your wholesale prices."
             : "Account created. Check your email and verify the address before signing in."
         );
         setIsSubmitting(false);
@@ -144,7 +144,7 @@ export default function RegisterForm({
 
   return (
     <AuthShell
-      title={isWholesale ? "Create a business account" : "Create your account"}
+      title={isWholesale ? "Create a wholesale account" : "Create your account"}
       subtitle={
         isWholesale
           ? "For shops and resellers buying in bulk. You need a one-time registration code from Aphrodite."
@@ -185,7 +185,7 @@ export default function RegisterForm({
                 : "text-zinc-600 hover:text-zinc-950"
             }`}
           >
-            {value === "retail" ? "Personal" : "Business"}
+            {value === "retail" ? "Personal" : "Wholesale"}
           </button>
         ))}
       </div>
@@ -319,7 +319,7 @@ export default function RegisterForm({
           {isSubmitting
             ? "Creating account..."
             : isWholesale
-            ? "Create business account"
+            ? "Create wholesale account"
             : "Create account"}
         </button>
 

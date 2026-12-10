@@ -9,7 +9,7 @@ export async function loadProductCatalog(signal: AbortSignal): Promise<Product[]
   const headers = authHeaders();
 
   for (let offset = 0; ; offset += CATALOG_BATCH_SIZE) {
-    const response = await fetch(`/api/products?limit=${CATALOG_BATCH_SIZE}&offset=${offset}`, {
+    const response = await fetch(`/api/products?limit=${CATALOG_BATCH_SIZE}&offset=${offset}&includeUnavailable=true`, {
       headers,
       cache: "no-store",
       signal,

@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../app/lib/backend", () => ({
-  authenticateOptional: vi.fn(),
   getOrders: vi.fn(),
   getProducts: vi.fn(),
 }));
@@ -12,7 +11,7 @@ vi.mock("../app/lib/gemini", () => ({
 
 import { NextRequest } from "next/server";
 import { POST } from "../app/api/assistant/route";
-import { authenticateOptional, getProducts } from "../app/lib/backend";
+import { getOrders, getProducts } from "../app/lib/backend";
 import { generateShopAnswer, isGeminiConfigured } from "../app/lib/gemini";
 import {
   buildSystemPrompt,
@@ -159,7 +158,6 @@ describe("POST /api/assistant", () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(authenticateOptional).mockResolvedValue(null);
     vi.mocked(getProducts).mockResolvedValue(catalogue as never);
   });
 
@@ -173,6 +171,7 @@ describe("POST /api/assistant", () => {
     const body = await response.json();
 
     expect(body.source).toBe("gemini");
+    expect(getOrders).not.toHaveBeenCalled();
     expect(body.reply).not.toMatch(/PRODUCTS/);
     expect(body.products.map((item: Product) => item.id)).toEqual([1]);
     expect(vi.mocked(generateShopAnswer).mock.calls[0][0].systemPrompt).toMatch(/Any other question/);
@@ -187,6 +186,15 @@ describe("POST /api/assistant", () => {
 
     expect(body.source).toBe("rules");
     expect(body.reply).toMatch(/7 days/);
+  });
+
+  it("directs order tracking to My Orders without contacting Gemini", async () => {
+    vi.mocked(isGeminiConfigured).mockReturnValue(true);
+    const body = await (await ask("Where is my order?")).json();
+
+    expect(body).toMatchObject({ source: "rules", reply: expect.stringContaining("/orders") });
+    expect(generateShopAnswer).not.toHaveBeenCalled();
+    expect(getOrders).not.toHaveBeenCalled();
   });
 
   it("uses the rules when no key is configured", async () => {

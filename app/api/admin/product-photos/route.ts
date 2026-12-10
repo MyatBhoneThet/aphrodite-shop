@@ -2,29 +2,28 @@ import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { authenticate } from "@/app/lib/backend";
 import { badRequest, handleRouteError } from "@/app/lib/errors";
+import { MAX_PRODUCT_PHOTO_BYTES, PRODUCT_PHOTO_TYPES } from "@/app/lib/product-gallery";
+import { readMultipartForm } from "@/app/lib/request";
 import { requireBackoffice, uploadProductPhotoObject } from "@/app/lib/supabase";
 
 export const runtime = "nodejs";
 
 // The product-photos bucket itself only accepts these types and rejects
 // anything over 5 MB, so reject early with a message the admin can act on.
-const PRODUCT_PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
-const MAX_PRODUCT_PHOTO_BYTES = 5 * 1024 * 1024;
+const MAX_PRODUCT_PHOTO_FILES = 12;
 
 export async function POST(request: NextRequest) {
   try {
     const user = await authenticate(request);
-    requireBackoffice(user);
+    requireBackoffice(user, "products");
 
-    const form = await request.formData();
+    const form = await readMultipartForm(request, MAX_PRODUCT_PHOTO_FILES * MAX_PRODUCT_PHOTO_BYTES);
     const files = form
       .getAll("file")
       .filter((entry): entry is File => entry instanceof File);
 
     if (!files.length) throw badRequest("Choose at least one photo.");
-    if (files.length > 12) throw badRequest("Upload up to 12 photos at a time.");
-
-    const photos: { url: string; label: string }[] = [];
+    if (files.length > MAX_PRODUCT_PHOTO_FILES) throw badRequest("Upload up to 12 photos at a time.");
 
     for (const file of files) {
       const name = file.name || "That file";
@@ -37,6 +36,10 @@ export async function POST(request: NextRequest) {
         throw badRequest(`${name} must be 5 MB or smaller.`);
       }
 
+    }
+
+    const photos: { url: string; label: string }[] = [];
+    for (const file of files) {
       const safeName =
         file.name.replace(/[^a-zA-Z0-9._-]+/g, "-").slice(-100) || "photo";
 

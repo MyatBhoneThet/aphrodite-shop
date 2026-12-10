@@ -1,16 +1,19 @@
+import { rejectCompromisedPassword } from "./password-safety";
+import { canUseAdminPanel, type StaffPermission } from "./staff-permissions";
 import type { Product, ProductType, UserRole } from "../data/products";
 import type { PriceTierRow } from "./pricing";
 import { ADMIN_SESSION_COOKIE, parseCookieHeader } from "./admin-session";
+import { cookies } from "next/headers";
 import { USER_SESSION_COOKIE } from "./user-session";
+import { ACCESS_TOKEN_MAX_AGE_SECONDS, SESSION_REFRESH_COOKIE, writeSessionCookies } from "./session-cookies";
 import * as galleryHelpers from "./product-gallery";
 import { specVariantBaseKey } from "./google-sheets";
 import type { LaptopSheetUnit } from "./google-sheets";
-import { forbidden, notFound, unauthorized } from "./errors";
-import { conflict, serviceUnavailable } from "./errors";
+import { AppError, conflict, forbidden, notFound, serviceUnavailable, unauthorized } from "./errors";
 import type { SupabaseSocialProvider } from "./oauth";
 import type { SavedAddress, SavedAddressInput } from "./address-book";
 import type { FeedbackInput } from "./feedback";
-import { computeMfaState, type AuthFactor, type MfaState } from "./mfa";
+import { computeMfaState, decodeClaims, type AuthFactor, type MfaState } from "./mfa";
 import { readDeletedMarker, type DeletedMarker } from "./deleted-products";
 import {
   normalizeHomepageAdPlacement,
@@ -29,7 +32,9 @@ export type Profile = {
   email: string;
   full_name: string | null;
   role: UserRole;
+  staff_permissions?: StaffPermission[] | null;
   wholesale_status: WholesaleStatus;
+  b2b_status?: "not_applied" | "approved" | "suspended";
   business_name?: string | null;
   business_verified_at?: string | null;
   price_list_id: string | null;
@@ -489,6 +494,7 @@ type AuthUserResponse = {
 type AuthSessionResponse = {
   access_token: string;
   refresh_token: string;
+  expires_in?: number;
   user: {
     id: string;
     email?: string;
@@ -540,20 +546,13 @@ export async function getLocationShare(userId: string) {
   return rows[0] ?? null;
 }
 
-export async function saveLocationShare(userId: string, coordinates: Pick<import("./location-share").LocationShare, "latitude" | "longitude" | "accuracy_m">) {
-  const { LOCATION_CONSENT_VERSION, LOCATION_RETENTION_DAYS } = await import("./location-share");
-  const now = new Date();
-  const rows = await supabaseRest<import("./location-share").LocationShare[]>("customer_location_shares?on_conflict=user_id", {
+export async function takeSharedRateLimit(keys: string[], limit: number, windowSeconds: number) {
+  return supabaseRest<boolean>("rpc/take_shop_rate_limit", {
     method: "POST",
-    headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-    body: JSON.stringify({ user_id: userId, ...coordinates, captured_at: now.toISOString(), consent_version: LOCATION_CONSENT_VERSION,
-      expires_at: new Date(now.getTime() + LOCATION_RETENTION_DAYS * 86400000).toISOString() }),
+    body: JSON.stringify({ p_keys: keys, p_limit: limit, p_window_seconds: windowSeconds }),
   });
-  const row = rows[0];
-  return { latitude: row.latitude, longitude: row.longitude, accuracy_m: row.accuracy_m, captured_at: row.captured_at, expires_at: row.expires_at };
 }
 
-/** Admin-only list of every current share. Callers must check the admin role first. */
 export async function listLocationShares() {
   const shares = await supabaseRest<(import("./location-share").LocationShare & { user_id: string })[]>(
     `customer_location_shares?select=user_id,latitude,longitude,accuracy_m,captured_at,expires_at&expires_at=gt.${encodeURIComponent(new Date().toISOString())}&order=captured_at.desc&limit=500`
@@ -991,7 +990,8 @@ export async function deleteHomepageAd(id: string) {
 export async function uploadProductPhotoObject(
   path: string,
   bytes: ArrayBuffer,
-  contentType: string
+  contentType: string,
+  { upsert = false } = {}
 ) {
   const { url, serviceRoleKey } = requireSupabaseConfig({ requireServiceRole: true });
   const encoded = encodeStoragePath(path);
@@ -1004,7 +1004,7 @@ export async function uploadProductPhotoObject(
         Authorization: `Bearer ${serviceRoleKey}`,
         "Content-Type": contentType,
         "Cache-Control": "max-age=31536000",
-        "x-upsert": "false",
+        "x-upsert": String(upsert),
       },
       body: bytes,
       cache: "no-store",
@@ -1016,6 +1016,20 @@ export async function uploadProductPhotoObject(
     throw new Error(await readError(response));
   }
 
+  return `${url}/storage/v1/object/public/${PRODUCT_PHOTO_BUCKET}/${encoded}`;
+}
+
+export async function findProductPhotoObject(path: string) {
+  const { url, serviceRoleKey } = requireSupabaseConfig({ requireServiceRole: true });
+  const encoded = encodeStoragePath(path);
+  const response = await fetch(`${url}/storage/v1/object/authenticated/${PRODUCT_PHOTO_BUCKET}/${encoded}`, {
+    method: "HEAD",
+    headers: { apikey: serviceRoleKey, Authorization: `Bearer ${serviceRoleKey}` },
+    cache: "no-store",
+    signal: upstreamSignal(),
+  });
+  if (response.status === 404 || response.status === 400) return null;
+  if (!response.ok) throw new Error(`Product photo storage returned HTTP ${response.status}.`);
   return `${url}/storage/v1/object/public/${PRODUCT_PHOTO_BUCKET}/${encoded}`;
 }
 
@@ -1196,11 +1210,17 @@ async function supabaseAuth<T>(
     signal: upstreamSignal(init.signal),
   });
 
+  if (response.status === 429) {
+    throw new AppError("Too many authentication attempts. Please try again later.", 429);
+  }
   if (!response.ok) {
+    if (path === "token?grant_type=password" && [400, 401].includes(response.status)) {
+      throw unauthorized("Invalid email or password.");
+    }
     throw new Error(await readError(response));
   }
 
-  return (await response.json()) as T;
+  return response.status === 204 ? undefined as T : (await response.json()) as T;
 }
 
 export function mapProductRow(row: ProductRow): Product {
@@ -1305,6 +1325,7 @@ export async function registerUser({
   password: string;
   fullName?: string;
 }) {
+  await rejectCompromisedPassword(password);
   const { anonKey } = requireSupabaseConfig();
   const data = await supabaseAuth<AuthSignupResponse>(
     "signup",
@@ -1584,6 +1605,29 @@ export async function verifyRecoveryToken(tokenHash: string) {
   );
 }
 
+export function refreshUserSession(refreshToken: string) {
+  const { anonKey } = requireSupabaseConfig();
+  return supabaseAuth<AuthSessionResponse>("token?grant_type=refresh_token", {
+    method: "POST", body: JSON.stringify({ refresh_token: refreshToken }),
+  }, anonKey, anonKey);
+}
+
+export async function revokeBrowserSession(accessToken: string | undefined, refreshToken: string | undefined) {
+  const { anonKey } = requireSupabaseConfig();
+  if (accessToken) {
+    try {
+      await supabaseAuth<void>("logout?scope=local", { method: "POST" }, accessToken, anonKey);
+      return;
+    } catch (error) {
+      if (!refreshToken) throw error;
+    }
+  }
+  if (!refreshToken) return;
+
+  const session = await refreshUserSession(refreshToken);
+  await supabaseAuth<void>("logout?scope=local", { method: "POST" }, session.access_token, anonKey);
+}
+
 export async function getAuthUser(token: string) {
   const { anonKey } = requireSupabaseConfig();
 
@@ -1651,19 +1695,28 @@ export async function requireUserFromRequest(request: Request) {
   // they expire.
   const userCookieToken = parseCookieHeader(cookieHeader, USER_SESSION_COOKIE);
   const adminCookieToken = parseCookieHeader(cookieHeader, ADMIN_SESSION_COOKIE);
-  const token = bearerToken ?? userCookieToken ?? adminCookieToken;
+  const refreshToken = bearerToken ? undefined : parseCookieHeader(cookieHeader, SESSION_REFRESH_COOKIE);
+  let token = bearerToken ?? userCookieToken ?? adminCookieToken;
+  let renewed: AuthSessionResponse | undefined;
+  const currentTime = Math.floor(Date.now() / 1000);
+  const issuedAt = token ? decodeClaims(token).iat : undefined;
+  const canUseCurrentToken = token && (issuedAt === undefined || issuedAt + ACCESS_TOKEN_MAX_AGE_SECONDS > currentTime);
+  let identity = canUseCurrentToken ? await getAuthUser(token!).catch(() => null) : null;
 
-  if (!token) {
-    throw unauthorized();
+  if (!identity && refreshToken) {
+    renewed = await refreshUserSession(refreshToken).catch(() => { throw unauthorized(); });
+    token = renewed.access_token;
+    identity = await getAuthUser(token);
   }
-
-  const { user, factors } = await getAuthUser(token);
+  if (!token || !identity) throw unauthorized();
+  const { user, factors } = identity;
   const profile = await getProfile(user.id, token);
 
   if (!profile) {
     throw notFound("Profile not found.");
   }
 
+  if (renewed) await writeRenewedSessionCookies(renewed, isBackofficeRole(profile.role));
   const mfa = computeMfaState({ role: profile.role, factors, token });
   // An admin or staff account that has two-step login but has not confirmed a
   // code yet is treated as an ordinary customer everywhere, so no route can
@@ -1680,6 +1733,10 @@ export async function requireUserFromRequest(request: Request) {
   } satisfies CurrentUser;
 }
 
+async function writeRenewedSessionCookies(session: AuthSessionResponse, isBackoffice: boolean) {
+  writeSessionCookies(await cookies(), session, { isBackoffice });
+}
+
 export function requireAdmin(user: CurrentUser) {
   if (user.role !== "admin") {
     throw forbidden();
@@ -1687,8 +1744,10 @@ export function requireAdmin(user: CurrentUser) {
 }
 
 /** Staff share the operational dashboard, but never inherit admin-only powers. */
-export function requireBackoffice(user: CurrentUser) {
-  if (user.role !== "admin" && user.role !== "staff") {
+export function requireBackoffice(user: CurrentUser, ...permissions: StaffPermission[]) {
+  if (!isBackofficeRole(user.role) || (permissions.length > 0 && !permissions.some(permission =>
+    canUseAdminPanel(user.role, user.profile?.staff_permissions, permission)
+  ))) {
     throw forbidden();
   }
 }
@@ -1708,11 +1767,12 @@ const MAX_PAGE_SIZE = 100;
  */
 export function sanitizePagination(
   limit?: number | null,
-  offset?: number | null
+  offset?: number | null,
+  maxPageSize = MAX_PAGE_SIZE,
 ) {
   const safeLimit =
     typeof limit === "number" && Number.isFinite(limit)
-      ? Math.min(Math.max(1, Math.floor(limit)), MAX_PAGE_SIZE)
+      ? Math.min(Math.max(1, Math.floor(limit)), maxPageSize)
       : DEFAULT_PAGE_SIZE;
   const safeOffset =
     typeof offset === "number" && Number.isFinite(offset)
@@ -1729,6 +1789,7 @@ export function sanitizePagination(
  * sync clears the mark when the row comes back (see archiveRemovedProducts).
  */
 const NOT_ARCHIVED = ["full_specs->>archived", "is.null"] as const;
+const STOREFRONT_STOCK = "(or(stock.eq.In Stock,full_specs->>comingSoon.eq.true))";
 
 /**
  * Products an admin deleted sit in "Recently deleted" for 30 days (see
@@ -1760,8 +1821,26 @@ export async function selectProductVariants(group: string) {
     select: PUBLIC_PRODUCT_COLUMNS,
     "full_specs->variant->>group": `eq.${group}`,
     [NOT_ARCHIVED[0]]: NOT_ARCHIVED[1],
+    and: STOREFRONT_STOCK,
     order: "id.asc",
     limit: "50",
+  });
+  const { anonKey } = requireSupabaseConfig();
+  return supabaseRest<ProductRow[]>(`products?${params.toString()}`, {}, anonKey);
+}
+
+export async function selectLaptopOfferCandidates(modelNumber: string) {
+  const modelPattern = modelNumber.replace(/[\\%_*]/g, "\\$&");
+  const params = new URLSearchParams({
+    select: PUBLIC_PRODUCT_COLUMNS,
+    type: "eq.laptop",
+    source_sheet: "eq.Laptops",
+    "full_specs->>modelNumber": `ilike.${modelPattern}`,
+    [NOT_ARCHIVED[0]]: NOT_ARCHIVED[1],
+    [NOT_DELETED[0]]: NOT_DELETED[1],
+    stock: "eq.In Stock",
+    order: "id.asc",
+    limit: "100",
   });
   const { anonKey } = requireSupabaseConfig();
   return supabaseRest<ProductRow[]>(`products?${params.toString()}`, {}, anonKey);
@@ -1775,11 +1854,12 @@ export async function selectProducts(filters: {
   stock?: string | null;
   limit?: number | null;
   offset?: number | null;
-  } = {}) {
+  } = {}, maxPageSize?: number) {
   const params = new URLSearchParams({
     select: PUBLIC_PRODUCT_COLUMNS,
     order: "id.asc",
     [NOT_ARCHIVED[0]]: NOT_ARCHIVED[1],
+    and: STOREFRONT_STOCK,
   });
 
   if (filters.type) params.set("type", `eq.${filters.type}`);
@@ -1795,7 +1875,7 @@ export async function selectProducts(filters: {
   // without a search term is the common case and the one that needs the cap,
   // so that path is paginated.
   if (!search) {
-    const { limit, offset } = sanitizePagination(filters.limit, filters.offset);
+    const { limit, offset } = sanitizePagination(filters.limit, filters.offset, maxPageSize);
 
     params.set("limit", String(limit));
     params.set("offset", String(offset));
@@ -1810,7 +1890,7 @@ export async function selectProducts(filters: {
 
   return search
     ? rows.filter((product) =>
-        `${product.name} ${product.brand} ${product.category}`
+        `${product.name} ${product.brand} ${product.category} ${product.full_specs?.modelNumber ?? ""}`
           .toLowerCase()
           .includes(search)
       )
@@ -1825,7 +1905,8 @@ export async function selectProductsService(filters: {
   stock?: string | null;
   limit?: number | null;
   offset?: number | null;
-} = {}) {
+  storefront?: boolean;
+} = {}, maxPageSize?: number) {
   const params = new URLSearchParams({
     select: "*",
     order: "id.asc",
@@ -1836,11 +1917,12 @@ export async function selectProductsService(filters: {
   if (filters.category) params.set("category", `eq.${filters.category}`);
   if (filters.sourceSheet) applySourceSheetFilter(params, filters.sourceSheet);
   if (filters.stock) params.set("stock", `eq.${filters.stock}`);
+  if (filters.storefront) params.set("and", STOREFRONT_STOCK);
 
   const search = filters.search?.trim().toLowerCase();
 
   if (!search) {
-    const { limit, offset } = sanitizePagination(filters.limit, filters.offset);
+    const { limit, offset } = sanitizePagination(filters.limit, filters.offset, maxPageSize);
     params.set("limit", String(limit));
     params.set("offset", String(offset));
   }
@@ -1849,7 +1931,7 @@ export async function selectProductsService(filters: {
 
   return search
     ? rows.filter((product) =>
-        `${product.name} ${product.brand} ${product.category}`
+        `${product.name} ${product.brand} ${product.category} ${product.full_specs?.modelNumber ?? ""}`
           .toLowerCase()
           .includes(search)
       )
@@ -1870,8 +1952,16 @@ export async function selectProductById(id: number) {
 /** Every product id, for the sitemap. Public data; capped so a bad table cannot run away. */
 export async function selectProductIdsForSitemap(limit = 5000) {
   const { anonKey } = requireSupabaseConfig();
+  const params = new URLSearchParams({
+    select: "id",
+    [NOT_DELETED[0]]: NOT_DELETED[1],
+    [NOT_ARCHIVED[0]]: NOT_ARCHIVED[1],
+    and: STOREFRONT_STOCK,
+    order: "id.asc",
+    limit: String(Math.max(1, Math.min(limit, 5000))),
+  });
   const rows = await supabaseRest<{ id: number }[]>(
-    `products?select=id&${NOT_DELETED[0]}=${NOT_DELETED[1]}&order=id.asc&limit=${Math.max(1, Math.min(limit, 5000))}`,
+    `products?${params}`,
     {},
     anonKey
   );
@@ -2042,6 +2132,7 @@ export type SyncedStockRow = {
   sheet_stock_quantity: number | null;
   /** Set once the product was taken off the website; see archiveRemovedProducts. */
   archived?: unknown;
+  sheet_units?: LaptopSheetUnit[] | null;
 };
 
 /**
@@ -2088,15 +2179,23 @@ export function planStockCorrections(
     if (sheetKeys.has(row.source_key) || row.archived) continue;
 
     const sheet = row.source_sheet ?? "Unknown";
-    const list = missingBySheet.get(sheet) ?? [];
-    list.push({
+    const correction = {
       id: row.id,
       sourceKey: row.source_key,
       sourceSheet: sheet,
       name: row.name,
       websiteQuantity: row.stock_quantity ?? 0,
       sheetQuantity: 0,
-    });
+    };
+    // Used Laptop was explicitly retired. Keep its records for past orders
+    // and leave the bulk-removal guard in place for the active inventory tabs.
+    if (sheet === "Used Laptop" || (sheet === "Laptops" && row.sheet_units?.length &&
+      row.sheet_units.every(unit => unit.tab === "Used Laptop"))) {
+      removedFromSheet.push(correction);
+      continue;
+    }
+    const list = missingBySheet.get(sheet) ?? [];
+    list.push(correction);
     missingBySheet.set(sheet, list);
   }
 
@@ -2126,19 +2225,21 @@ export function planStockCorrections(
 export async function previewStockCorrections(
   sheetProducts: Parameters<typeof planStockCorrections>[0]
 ) {
-  let rows: SyncedStockRow[];
-
-  try {
-    rows = await supabaseRest<SyncedStockRow[]>(
-      "products?select=id,name,source_sheet,source_key,stock_quantity,sheet_stock_quantity,archived:full_specs->archived&source_key=not.is.null&limit=10000"
-    );
-  } catch (error) {
-    if (!isMissingSheetBaselineColumn(error)) throw error;
-    rows = (
-      await supabaseRest<Omit<SyncedStockRow, "sheet_stock_quantity">[]>(
-        "products?select=id,name,source_sheet,source_key,stock_quantity,archived:full_specs->archived&source_key=not.is.null&limit=10000"
-      )
-    ).map((row) => ({ ...row, sheet_stock_quantity: null }));
+  const rows: SyncedStockRow[] = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const path = `products?source_key=not.is.null&order=id.asc&limit=${pageSize}&offset=${offset}`;
+    const columns = "id,name,source_sheet,source_key,stock_quantity,archived:full_specs->archived,sheet_units";
+    let page: SyncedStockRow[];
+    try {
+      page = await supabaseRest<SyncedStockRow[]>(`${path}&select=${columns},sheet_stock_quantity`);
+    } catch (error) {
+      if (!isMissingSheetBaselineColumn(error)) throw error;
+      page = (await supabaseRest<Omit<SyncedStockRow, "sheet_stock_quantity">[]>(`${path}&select=${columns}`))
+        .map(row => ({ ...row, sheet_stock_quantity: null }));
+    }
+    rows.push(...page);
+    if (page.length < pageSize) break;
   }
 
   return planStockCorrections(sheetProducts, rows);
@@ -2317,6 +2418,37 @@ export async function upsertProductionProducts(
   products: (ProductWrite & { sourceKey: string; sourceSheet: string })[]
 ) {
   if (products.length === 0) return [];
+  const pools = new Map<string, typeof products>();
+  products = products.filter(product => {
+    if (!/^production:(?:laptops:pool:model:|accessories:pool:|pc-parts:pool:)/.test(product.sourceKey)) return true;
+    const group = pools.get(product.sourceSheet) ?? [];
+    group.push(product);
+    pools.set(product.sourceSheet, group);
+    return false;
+  });
+  const synced = (await Promise.all([...pools].map(async ([sheet, group]) => {
+    const rows = group.map(mapProductionProductToRow);
+    if (process.env.GOOGLE_SHEETS_IMAGE_SPREADSHEET_ID?.trim()) {
+      // Preserve linked photos when the photo workbook could not be read or
+      // a duplicate model prevented us from safely replacing its gallery.
+      const missingKeys = group.filter(product => product.fullSpecs?.imageSheetGallery === undefined)
+        .map(product => product.sourceKey);
+      if (missingKeys.length) {
+        const saved = await selectProductionStock(missingKeys);
+        for (const [index, product] of group.entries()) {
+          if (product.fullSpecs?.imageSheetGallery !== undefined) continue;
+          const gallery = saved?.get(product.sourceKey)?.full_specs?.imageSheetGallery;
+          if (gallery !== undefined) rows[index].full_specs = { ...product.fullSpecs, imageSheetGallery: gallery };
+        }
+      }
+    }
+    return supabaseRest<Pick<ProductRow, "id" | "sheet_units">[]>("rpc/sync_sheet_product_pools", {
+      method: "POST",
+      signal: AbortSignal.timeout(45_000),
+      body: JSON.stringify({ p_sheet: sheet, p_products: rows }),
+    });
+  }))).flat();
+  if (!products.length) return synced;
 
   const baseKeys = products.flatMap((product) => {
     const baseKey = specVariantBaseKey(product.sourceKey);
@@ -2331,7 +2463,7 @@ export async function upsertProductionProducts(
   const live = existing
     ? products.filter((product) => !readDeletedMarker(existing.get(product.sourceKey)?.full_specs))
     : products;
-  if (live.length === 0) return [];
+  if (live.length === 0) return synced;
 
   const rows = live.map((product) => {
     const row = mapProductionProductToRow(product);
@@ -2347,6 +2479,8 @@ export async function upsertProductionProducts(
     const keepAdminGallery = previous?.full_specs?.galleryManagedBy === "admin";
     const gallery = keepAdminGallery ? oldGallery : suppliedGallery.length ? suppliedGallery : oldGallery;
     row.full_specs = { ...product.fullSpecs, gallery,
+      ...(product.fullSpecs?.imageSheetGallery === undefined && previous?.full_specs?.imageSheetGallery !== undefined
+        ? { imageSheetGallery: previous.full_specs.imageSheetGallery } : {}),
       galleryManagedBy: keepAdminGallery ? "admin" : "sheet",
       photoSource: keepAdminGallery || !suppliedGallery.length ? previous?.full_specs?.photoSource ?? "" : product.fullSpecs?.photoSource ?? "" };
     // Always provide a cover per row so mixed upsert batches cannot turn a
@@ -2367,7 +2501,6 @@ export async function upsertProductionProducts(
     return row;
   });
 
-  const synced: ProductRow[] = [];
   for (const batch of chunksOf(rows, PRODUCT_SYNC_BATCH_SIZE)) {
     synced.push(
       ...(await supabaseRest<ProductRow[]>("products?on_conflict=source_key", {
@@ -2622,6 +2755,8 @@ export type ProductAlertRow = {
   profiles?: {
     email: string;
     full_name: string | null;
+    role?: UserRole;
+    b2b_status?: Profile["b2b_status"];
   } | null;
 };
 
@@ -2646,7 +2781,7 @@ export async function selectAllProductAlerts(productIds?: number[]) {
       : "";
 
   return supabaseRest<ProductAlertRow[]>(
-    `product_alerts?select=id,user_id,product_id,kind,baseline_price,baseline_stock,target_price,created_at,profiles(email,full_name),products(${PUBLIC_PRODUCT_COLUMNS})${productFilter}&order=created_at.asc`
+    `product_alerts?select=id,user_id,product_id,kind,baseline_price,baseline_stock,target_price,created_at,profiles(email,full_name,role,b2b_status),products(${PUBLIC_PRODUCT_COLUMNS})${productFilter}&order=created_at.asc`
   );
 }
 
@@ -3358,13 +3493,12 @@ export async function updateOrderPaymentService(
 // Admin CRUD runs under the admin's token ("Admins manage ..." policies).
 // ---------------------------------------------------------------------------
 
-export async function selectPriceListById(id: string, accessToken: string) {
-  const { anonKey } = requireSupabaseConfig();
+export async function selectPriceListById(id: string, accessToken?: string) {
   const rows = await supabaseRest<PriceListRow[]>(
     `price_lists?select=*&id=eq.${encodeURIComponent(id)}&limit=1`,
     {},
     accessToken,
-    anonKey
+    accessToken ? requireSupabaseConfig().anonKey : undefined
   );
 
   return rows[0] ?? null;
@@ -3373,11 +3507,10 @@ export async function selectPriceListById(id: string, accessToken: string) {
 export async function selectTiersForProducts(
   priceListId: string,
   productIds: number[],
-  accessToken: string
+  accessToken?: string
 ) {
   if (productIds.length === 0) return [];
 
-  const { anonKey } = requireSupabaseConfig();
   const idList = productIds
     .filter((id) => Number.isInteger(id) && id > 0)
     .join(",");
@@ -3388,17 +3521,16 @@ export async function selectTiersForProducts(
     )}&product_id=in.(${idList})&order=min_quantity.asc`,
     {},
     accessToken,
-    anonKey
+    accessToken ? requireSupabaseConfig().anonKey : undefined
   );
 }
 
-export async function selectPriceLists(adminToken: string) {
-  const { anonKey } = requireSupabaseConfig();
+export async function selectPriceLists(adminToken?: string) {
   return supabaseRest<PriceListRow[]>(
     "price_lists?select=*&order=created_at.asc",
     {},
     adminToken,
-    anonKey
+    adminToken ? requireSupabaseConfig().anonKey : undefined
   );
 }
 
@@ -3435,9 +3567,8 @@ export async function updatePriceList(
 
 export async function selectTiersAdmin(
   filters: { priceListId?: string | null; productId?: number | null },
-  adminToken: string
+  adminToken?: string
 ) {
-  const { anonKey } = requireSupabaseConfig();
   const params = new URLSearchParams({
     select: "*",
     order: "product_id.asc,min_quantity.asc",
@@ -3450,7 +3581,7 @@ export async function selectTiersAdmin(
     `product_price_tiers?${params.toString()}`,
     {},
     adminToken,
-    anonKey
+    adminToken ? requireSupabaseConfig().anonKey : undefined
   );
 }
 
@@ -3537,9 +3668,8 @@ function isMissingPercentTable(error: unknown) {
 export async function selectPercentBandsForList(
   priceListId: string,
   productIds: number[],
-  accessToken: string
+  accessToken?: string
 ) {
-  const { anonKey } = requireSupabaseConfig();
   const idList = productIds
     .filter((id) => Number.isInteger(id) && id > 0)
     .join(",");
@@ -3555,7 +3685,7 @@ export async function selectPercentBandsForList(
       )}${filter}&order=min_quantity.asc`,
       {},
       accessToken,
-      anonKey
+      accessToken ? requireSupabaseConfig().anonKey : undefined
     );
   } catch (error) {
     // Deploy-order safety net: if the migration has not been run yet, fall back
@@ -3670,14 +3800,15 @@ export async function insertRegistrationRequestService(fields: {
 
 // Service-role read, like the other admin profile helpers below: deployed
 // databases created before the "Admins read all profiles" policy existed
-// would return an empty list under the admin's own token. Callers MUST run
-// requireAdmin() first (adminListWholesaleAccounts does).
+// would return an empty list under the admin's own token. Callers must
+// enforce the corresponding work area permission before reading profiles.
 export async function selectCustomerProfiles(
-  filters: { search?: string | null; wholesaleOnly?: boolean } = {}
+  filters: { search?: string | null; wholesaleOnly?: boolean; b2b?: boolean; b2bOnly?: boolean } = {}
 ) {
   const params = new URLSearchParams({
-    select: "id,email,full_name,role,wholesale_status,price_list_id,business_name,business_verified_at,created_at",
-    role: "in.(normal,wholesale)",
+    select: filters.b2b ? "id,email,full_name,role,b2b_status,created_at"
+      : "id,email,full_name,role,wholesale_status,price_list_id,business_name,business_verified_at,created_at",
+    role: filters.b2b ? (filters.b2bOnly ? "eq.b2b" : "in.(normal,b2b)") : "in.(normal,wholesale)",
     order: "created_at.desc",
     limit: "200",
   });
@@ -3686,13 +3817,10 @@ export async function selectCustomerProfiles(
     params.set("wholesale_status", "in.(approved,suspended)");
   }
 
-  const search = filters.search?.trim();
+  const search = filterSafe(filters.search ?? "");
 
   if (search) {
-    // PostgREST `or` filter over email/full_name. `*` is the wildcard; commas
-    // and parens would change the filter grammar, so strip them.
-    const term = search.replace(/[,()*]/g, "");
-    params.set("or", `(email.ilike.*${term}*,full_name.ilike.*${term}*)`);
+    params.set("or", `(email.ilike.*${search}*,full_name.ilike.*${search}*)`);
   }
 
   return supabaseRest<Profile[]>(`profiles?${params.toString()}`);
@@ -3711,21 +3839,29 @@ export async function selectCustomerProfiles(
  *  administrators OUT, so it cannot answer this. */
 export async function selectAdminProfiles() {
   return supabaseRest<Profile[]>(
-    "profiles?select=id,email,full_name,role&role=in.(admin,staff)&order=email.asc&limit=100"
+    "profiles?select=id,email,full_name,role,staff_permissions&role=in.(admin,staff)&order=email.asc&limit=100"
   );
 }
 
 export async function selectStaffProfiles() {
   return supabaseRest<Profile[]>(
-    "profiles?select=id,email,full_name,role,created_at&role=eq.staff&order=created_at.desc&limit=200"
+    "profiles?select=*&role=eq.staff&order=created_at.desc&limit=200"
   );
 }
 
-export async function setProfileRoleService(userId: string, role: UserRole) {
+export async function setProfileRoleService(userId: string, role: UserRole, permissions?: StaffPermission[]) {
   const rows = await supabaseRest<Profile[]>(
-    `profiles?id=eq.${encodeURIComponent(userId)}`,
-    { method: "PATCH", body: JSON.stringify({ role }) }
+    `profiles?id=eq.${encodeURIComponent(userId)}&role=neq.admin`,
+    { method: "PATCH", body: JSON.stringify({ role, staff_permissions: permissions }) }
   );
+  return rows[0] ?? null;
+}
+
+export async function updateStaffPermissionsService(actorId: string, staffId: string, permissions: StaffPermission[]) {
+  const rows = await supabaseRest<Profile[]>("rpc/admin_set_staff_permissions", {
+    method: "POST",
+    body: JSON.stringify({ p_actor_id: actorId, p_staff_id: staffId, p_permissions: permissions }),
+  });
   return rows[0] ?? null;
 }
 
@@ -3760,10 +3896,22 @@ export async function updateProfileWholesaleService(
   fields: Partial<Pick<Profile, "role" | "wholesale_status" | "price_list_id" | "business_name" | "business_verified_at">>
 ) {
   const rows = await supabaseRest<Profile[]>(
-    `profiles?id=eq.${encodeURIComponent(userId)}`,
+    `profiles?id=eq.${encodeURIComponent(userId)}&role=in.(normal,wholesale)`,
     { method: "PATCH", body: JSON.stringify(fields) }
   );
 
+  if (!rows[0]) throw conflict("The account changed. Refresh the list and try again.");
+  return rows[0];
+}
+
+export async function updateProfileB2bService(
+  profile: Pick<Profile, "id" | "role" | "b2b_status">,
+  fields: Pick<Profile, "role" | "b2b_status">
+) {
+  const rows = await supabaseRest<Profile[]>(
+    `profiles?id=eq.${encodeURIComponent(profile.id)}&role=eq.${profile.role}&b2b_status=eq.${profile.b2b_status ?? "not_applied"}`,
+    { method: "PATCH", body: JSON.stringify(fields) }
+  );
   return rows[0] ?? null;
 }
 
@@ -4184,6 +4332,28 @@ export function syncSheetWholesale(rows: { source_key: string; unit_price: numbe
   return codRpc<{ synced: number; price_list_id: string }>("sync_sheet_b2b", { p_rows: rows });
 }
 
+export async function syncSheetB2bPrices(rows: { source_key: string; unit_price: number | null }[]) {
+  try {
+    await supabaseRest<void>("rpc/sync_sheet_b2b_unit_prices", {
+      method: "POST",
+      body: JSON.stringify({ p_rows: rows }),
+    });
+  } catch (error) {
+    if (error instanceof Error && /schema cache|does not exist|could not find the function/i.test(error.message)) {
+      throw serviceUnavailable("Apply the separate_b2b_accounts database migration before syncing B2B prices.");
+    }
+    throw error;
+  }
+}
+
+export async function selectB2bPrices(productIds: number[]) {
+  const batches = chunksOf([...new Set(productIds)], 100);
+  const rows = (await Promise.all(batches.map(ids => supabaseRest<{ product_id: number; unit_price: number }[]>(
+    `product_b2b_prices?select=product_id,unit_price&product_id=in.(${ids.join(",")})`
+  )))).flat();
+  return new Map(rows.map(row => [row.product_id, row.unit_price]));
+}
+
 export function linkLaptopPoolAliases(pools: { sourceKey: string; sheetUnits: LaptopSheetUnit[] }[]) {
   return codRpc("link_laptop_pool_aliases", { p_pools: pools.map(pool => ({ source_key: pool.sourceKey, unit_keys: pool.sheetUnits.map(unit => unit.key) })) });
 }
@@ -4193,7 +4363,7 @@ export async function selectPendingLaptopSheetUnits() {
   const pending: (LaptopSheetUnit & { pending_quantity?: number })[] = [];
   for (let offset = 0; ; offset += 1000) {
     const rows = await supabaseRest<Pick<ProductRow, "sheet_units">[]>(
-      `products?select=sheet_units&source_key=like.production:laptops:pool:*&full_specs->>archived=is.null&limit=1000&offset=${offset}&order=id.asc`
+      `products?select=sheet_units&or=(source_key.like.production:laptops:pool:*,source_key.like.production:accessories:pool:*,source_key.like.production:pc-parts:pool:*)&full_specs->>archived=is.null&limit=1000&offset=${offset}&order=id.asc`
     );
     pending.push(...rows.flatMap(row => row.sheet_units ?? []).filter(unit => {
       const target = (unit as LaptopSheetUnit & { pending_quantity?: number }).pending_quantity;
@@ -4347,7 +4517,7 @@ export type CustomerProfileRow = {
   email: string;
   full_name: string | null;
   phone: string | null;
-  role: "normal" | "wholesale";
+  role: "normal" | "wholesale" | "b2b";
   wholesale_status: string | null;
   created_at: string;
 };
@@ -4363,12 +4533,12 @@ export async function selectCustomersPage(search: string, limit: number, offset:
   const term = filterSafe(search);
   const params = new URLSearchParams({
     select: CUSTOMER_COLUMNS,
-    role: "in.(normal,wholesale)",
+    role: "in.(normal,wholesale,b2b)",
     order: "created_at.desc,id.desc",
     limit: String(Math.min(Math.max(1, Math.trunc(limit)), 50)),
     offset: String(Math.max(0, Math.trunc(offset))),
   });
-  const countParams = new URLSearchParams({ select: "id", role: "in.(normal,wholesale)" });
+  const countParams = new URLSearchParams({ select: "id", role: "in.(normal,wholesale,b2b)" });
   if (term) {
     const or = `(email.ilike.*${term}*,full_name.ilike.*${term}*,phone.ilike.*${term}*)`;
     params.set("or", or);
@@ -4398,7 +4568,7 @@ export async function selectOrderSummariesForUsers(userIds: string[]) {
 
 export async function selectCustomerProfile(id: string) {
   const rows = await supabaseRest<CustomerProfileRow[]>(
-    `profiles?select=${CUSTOMER_COLUMNS}&id=eq.${encodeURIComponent(id)}&role=in.(normal,wholesale)&limit=1`
+    `profiles?select=${CUSTOMER_COLUMNS}&id=eq.${encodeURIComponent(id)}&role=in.(normal,wholesale,b2b)&limit=1`
   );
   return rows[0] ?? null;
 }

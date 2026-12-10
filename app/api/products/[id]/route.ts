@@ -39,7 +39,7 @@ export async function GET(
       return NextResponse.json({ error: "Product not found." }, { status: 404 });
     }
 
-    return NextResponse.json(result);
+    return NextResponse.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     return handleRouteError("products.get", error);
   }

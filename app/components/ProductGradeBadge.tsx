@@ -2,7 +2,7 @@
 
 import type { Product } from "../data/products";
 import { useLanguage } from "../lib/language";
-import { availableProductGrade, PRODUCT_GRADES } from "../lib/product-grades";
+import { PRODUCT_GRADES, availableProductGrade } from "../lib/product-grades";
 
 export default function ProductGradeBadge({ product }: { product: Product }) {
   const { text } = useLanguage();

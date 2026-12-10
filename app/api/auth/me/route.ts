@@ -10,7 +10,10 @@ export async function GET(request: NextRequest) {
     const mfa = user.mfa && ["admin", "staff"].includes(user.mfa.realRole)
       ? { pending: user.mfa.pending, enrolled: user.mfa.enrolled, realRole: user.mfa.realRole }
       : undefined;
-    return NextResponse.json({ profile: user.profile, user: mfa ? { ...user.profile, mfa } : user.profile });
+    return NextResponse.json(
+      { profile: user.profile, user: mfa ? { ...user.profile, mfa } : user.profile },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (error) {
     return handleRouteError("auth.me", error);
   }

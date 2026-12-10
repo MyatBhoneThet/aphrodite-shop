@@ -2,6 +2,7 @@ import { NextResponse, after, type NextRequest } from "next/server";
 import {
   addPaymentSlip,
   assertPaymentSlipFile,
+  MAX_PAYMENT_SLIP_BYTES,
   authenticate,
   createOrder,
   getOrders,
@@ -10,7 +11,7 @@ import {
 } from "@/app/lib/backend";
 import { badRequest, handleRouteError } from "@/app/lib/errors";
 import { isPrepaidMethod } from "@/app/lib/payment-accounts";
-import { readJsonBody } from "@/app/lib/request";
+import { isMultipartForm, MAX_JSON_BODY_BYTES, readJsonBody, readMultipartForm } from "@/app/lib/request";
 import { firstIssueMessage, orderInputSchema } from "@/app/lib/validation";
 
 export async function GET(request: NextRequest) {
@@ -38,10 +39,14 @@ export async function POST(request: NextRequest) {
     // the order as JSON in `order`, and the transfer slip in `slip`.
     let body: unknown;
     let slip: File | null = null;
-    if ((request.headers.get("content-type") ?? "").toLowerCase().startsWith("multipart/form-data")) {
-      const form = await request.formData();
+    if (isMultipartForm(request)) {
+      const form = await readMultipartForm(request, MAX_PAYMENT_SLIP_BYTES + MAX_JSON_BODY_BYTES);
+      const orderField = form.get("order");
+      if (typeof orderField !== "string" || Buffer.byteLength(orderField) > MAX_JSON_BODY_BYTES) {
+        throw badRequest("The order could not be read. Please try again.");
+      }
       try {
-        body = JSON.parse(String(form.get("order") ?? ""));
+        body = JSON.parse(orderField);
       } catch {
         throw badRequest("The order could not be read. Please try again.");
       }
