@@ -1,0 +1,327 @@
+"use client";
+
+import { catalogCategory, catalogBrands } from "./lib/product-filters";
+
+import { useEffect, useMemo, useState } from "react";
+import type { Product, UserRole } from "./data/products";
+import Navbar from "./components/Navbar";
+import HeroSlider from "./components/HeroSlider";
+import CategoryGrid from "./components/CategoryGrid";
+import ProductSection from "./components/ProductSection";
+import ChatbotButton from "./components/ChatbotButton";
+import SiteContact from "./components/SiteContact";
+import ProductFilters from "./components/ProductFilters";
+import RecentlyViewedSection from "./components/RecentlyViewedSection";
+import { authHeaders, clearStoredAuth } from "./lib/client-auth";
+import { useCurrentUser } from "./lib/useCurrentUser";
+import { useDebouncedValue } from "./lib/useDebouncedValue";
+import { useStorefrontCatalog } from "./lib/useStorefrontCatalog";
+import { useLanguage } from "./lib/language";
+import {
+  belongsToCatalogSection,
+  CATALOG_SECTION_DETAILS,
+  matchesCatalogSearch,
+} from "./lib/catalog";
+import {
+  EMPTY_PRODUCT_FILTERS,
+  filterAndSortProducts,
+  type ProductFilterState,
+} from "./lib/product-filters";
+import { useDeliveryEstimate } from "./lib/useDeliveryEstimate";
+import InlineAdBanner from "./components/InlineAdBanner";
+import { groupProductVariants } from "./lib/product-variants";
+
+export default function HomePage() {
+  const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 300);
+  // Shared with every other page, and remembered between visits.
+  const { language, setLanguage, text } = useLanguage();
+  const { user: currentUser, refresh: refreshUser } = useCurrentUser();
+  const deliveryEstimate = useDeliveryEstimate(Boolean(currentUser && currentUser.role !== "admin" && currentUser.role !== "staff"));
+  const { products, loading: isLoadingProducts, error: productLoadError, reload: reloadCatalog } = useStorefrontCatalog();
+  const [filters, setFilters] = useState<ProductFilterState>({
+    ...EMPTY_PRODUCT_FILTERS,
+  });
+  const [recentlyViewed, setRecentlyViewed] = useState<Product[]>([]);
+
+  const [wishlist, setWishlist] = useState<number[]>([]);
+  const [cart, setCart] = useState<number[]>([]);
+
+  useEffect(() => {
+    async function loadCustomerLists() {
+      if (!currentUser) {
+        setWishlist([]);
+        setCart([]);
+        return;
+      }
+
+      const [wishlistResponse, cartResponse] = await Promise.all([
+        fetch("/api/wishlist", { headers: authHeaders() }),
+        fetch("/api/cart", { headers: authHeaders() }),
+      ]);
+
+      if (wishlistResponse.ok) {
+        const data = (await wishlistResponse.json()) as {
+          items: { product?: Product; id?: number }[];
+        };
+        setWishlist(
+          data.items
+            .map((item) => item.product?.id ?? item.id)
+            .filter((id): id is number => typeof id === "number")
+        );
+      }
+
+      if (cartResponse.ok) {
+        const data = (await cartResponse.json()) as {
+          items: { product: Product; quantity: number }[];
+        };
+        setCart(
+          data.items.flatMap((item) =>
+            Array.from({ length: item.quantity }, () => item.product.id)
+          )
+        );
+      }
+    }
+
+    loadCustomerLists();
+  }, [currentUser]);
+
+  useEffect(() => {
+    async function loadRecentlyViewed() {
+      if (!currentUser || currentUser.role === "admin" || currentUser.role === "staff") {
+        setRecentlyViewed([]);
+        return;
+      }
+
+      const response = await fetch("/api/recently-viewed", {
+        headers: authHeaders(),
+        cache: "no-store",
+      });
+
+      if (!response.ok) return;
+
+      const data = (await response.json()) as {
+        items: { product: Product }[];
+      };
+      setRecentlyViewed(data.items.map((item) => item.product));
+    }
+
+    void loadRecentlyViewed();
+  }, [currentUser]);
+
+  const userRole: UserRole = currentUser?.role ?? "normal";
+  // Signed-in customers get a compact homepage preview. Full category pages
+  // keep their normal pagination and the public homepage remains unchanged.
+  const compactSignedInHomepage = Boolean(currentUser && currentUser.role !== "admin" && currentUser.role !== "staff");
+  const brands = useMemo(
+    () =>
+      catalogBrands(products),
+    [products]
+  );
+  const categories = useMemo(
+    () =>
+      Array.from(new Set(products.map((product) => catalogCategory(product.category)))).sort(
+        (left, right) => left.localeCompare(right)
+      ),
+    [products]
+  );
+  const visibleProducts = useMemo(
+    () => filterAndSortProducts(
+      debouncedSearch.trim() ? products.filter((product) => matchesCatalogSearch(product, debouncedSearch)) : products,
+      filters,
+    ),
+    [products, filters, debouncedSearch]
+  );
+  const searchSuggestions = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    if (!query) return [];
+    return products
+      .filter((product) =>
+        [product.name, product.brand, product.category, product.sourceSheet, product.fullSpecs.modelNumber]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(query))
+      )
+      .sort((left, right) => {
+        const leftStarts = left.name.toLowerCase().startsWith(query) || left.brand.toLowerCase().startsWith(query);
+        const rightStarts = right.name.toLowerCase().startsWith(query) || right.brand.toLowerCase().startsWith(query);
+        return Number(rightStarts) - Number(leftStarts) || left.name.localeCompare(right.name);
+      })
+      .slice(0, 6);
+  }, [products, search]);
+
+  const resultCount = useMemo(() => groupProductVariants(visibleProducts).length, [visibleProducts]);
+  const { laptopProducts, accessoryProducts, pcPartProducts } = useMemo(() => ({
+    laptopProducts: visibleProducts.filter((product) => belongsToCatalogSection(product, "Laptops")),
+    accessoryProducts: visibleProducts.filter((product) => belongsToCatalogSection(product, "Accessories")),
+    pcPartProducts: visibleProducts.filter((product) => belongsToCatalogSection(product, "PC Parts")),
+  }), [visibleProducts]);
+
+  async function handleLogout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    clearStoredAuth();
+    await refreshUser();
+    reloadCatalog();
+    setWishlist([]);
+    setCart([]);
+  }
+
+  async function clearRecentlyViewed() {
+    const response = await fetch("/api/recently-viewed", {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+
+    if (response.ok) {
+      setRecentlyViewed([]);
+    }
+  }
+
+  return (
+    <main className="min-h-screen bg-white text-zinc-950">
+      <Navbar
+        search={search}
+        setSearch={setSearch}
+        searchSuggestions={searchSuggestions}
+        language={language}
+        setLanguage={setLanguage}
+        cartCount={cart.length}
+        wishlistCount={wishlist.length}
+        currentUser={currentUser}
+        onLogout={handleLogout}
+      />
+
+      <HeroSlider language={language} />
+
+      <CategoryGrid language={language} />
+
+      <ProductFilters
+        brands={brands}
+        categories={categories}
+        filters={filters}
+        resultCount={resultCount}
+        onChange={setFilters}
+      />
+
+      <InlineAdBanner placement="before_laptops" />
+
+      <div id="laptops">
+        {productLoadError && (
+          <p
+            role="alert"
+            className="mx-auto mb-8 max-w-3xl rounded-2xl bg-red-50 p-4 text-center text-sm font-bold text-red-700"
+          >
+            {productLoadError}
+          </p>
+        )}
+        {isLoadingProducts ? (
+          <p className="px-5 pb-16 text-center text-zinc-500">
+            Loading products...
+          </p>
+        ) : (
+          <ProductSection
+            title={text("Laptops")}
+            animationKey={JSON.stringify(filters)}
+            products={laptopProducts}
+            userRole={userRole}
+            viewAllHref={CATALOG_SECTION_DETAILS.Laptops.href}
+            viewAllLabel={language === "en" ? "View all laptops" : "အားလုံးကြည့်ရန်"}
+            deliveryEstimate={deliveryEstimate}
+            itemsPerPage={compactSignedInHomepage ? 4 : undefined}
+            showPagination={!compactSignedInHomepage}
+          />
+        )}
+      </div>
+
+      <div id="accessories">
+        {!isLoadingProducts && <ProductSection
+          title={text("Accessories")}
+          animationKey={JSON.stringify(filters)}
+          products={accessoryProducts}
+          userRole={userRole}
+          viewAllHref={CATALOG_SECTION_DETAILS.Accessories.href}
+          viewAllLabel={language === "en" ? "View all accessories" : "အားလုံးကြည့်ရန်"}
+          deliveryEstimate={deliveryEstimate}
+          itemsPerPage={compactSignedInHomepage ? 4 : undefined}
+          showPagination={!compactSignedInHomepage}
+        />}
+      </div>
+
+      <div id="pc-parts">
+        {!isLoadingProducts && <ProductSection
+          title={text("PC Parts")}
+          animationKey={JSON.stringify(filters)}
+          products={pcPartProducts}
+          userRole={userRole}
+          viewAllHref={CATALOG_SECTION_DETAILS["PC Parts"].href}
+          viewAllLabel={language === "en" ? "View all PC parts" : "အားလုံးကြည့်ရန်"}
+          deliveryEstimate={deliveryEstimate}
+          itemsPerPage={compactSignedInHomepage ? 4 : undefined}
+          showPagination={!compactSignedInHomepage}
+        />}
+        <section className="mx-auto max-w-7xl px-3 pb-5 sm:px-5 sm:pb-10">
+          <div className="flex flex-col items-start justify-between gap-3 rounded-2xl bg-zinc-950 p-4 text-white sm:gap-5 sm:rounded-[2rem] sm:p-8 md:flex-row md:items-center">
+            <div>
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-red-400 sm:text-sm sm:tracking-[0.2em]">
+                New: PC Build Planner
+              </p>
+              <h2 className="mt-1 text-xl font-black sm:mt-2 sm:text-3xl">
+                What PC can your budget build?
+              </h2>
+              <p className="mt-1 max-w-2xl text-xs leading-5 text-zinc-300 sm:mt-2 sm:text-sm sm:leading-normal">
+                Enter a minimum and maximum budget, choose gaming, office,
+                development, streaming, creative, or 3D work, and generate a
+                complete demo parts list using current catalogue prices.
+              </p>
+            </div>
+            <a href="/pc-builder" className="shrink-0 rounded-full bg-red-600 px-4 py-2 text-xs font-bold sm:px-6 sm:py-3 sm:text-base">
+              Plan my PC →
+            </a>
+          </div>
+        </section>
+      </div>
+
+      <InlineAdBanner placement="before_help" />
+
+      <section id="support" className="mx-auto max-w-7xl px-3 pb-8 sm:px-5 sm:pb-16">
+        <div className="rounded-2xl bg-zinc-100 p-4 text-center sm:rounded-[2rem] sm:p-8">
+          <h2 className="text-xl font-bold sm:text-3xl">
+            {language === "en"
+              ? "Need help choosing?"
+              : "ရွေးချယ်ရန် အကူအညီလိုပါသလား။"}
+          </h2>
+          <p className="mt-2 text-xs leading-5 text-zinc-500 sm:mt-3 sm:text-base sm:leading-normal">
+            {language === "en"
+              ? "Answer three quick questions, or chat with us and we will help you find the right laptop."
+              : "မေးခွန်း ၃ ခုဖြေပါ။ သို့မဟုတ် Chat မှတဆင့် သင့်အတွက်သင့်တော်သော Laptop ကို ရွေးချယ်ပေးပါမည်။"}
+          </p>
+
+          <a
+            href="/find-my-laptop"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-red-600 px-4 py-2 text-xs font-bold text-white shadow-lg shadow-red-600/25 transition hover:bg-red-500 sm:mt-6 sm:gap-2 sm:px-7 sm:py-3.5 sm:text-base"
+          >
+            <span aria-hidden="true">🔎</span>
+            {language === "en" ? "Find my laptop" : "ကျွန်ုပ်၏ Laptop ရှာရန်"}
+          </a>
+        </div>
+
+      </section>
+
+      <RecentlyViewedSection
+        products={recentlyViewed}
+        userRole={userRole}
+        onClear={clearRecentlyViewed}
+        deliveryEstimate={deliveryEstimate}
+      />
+
+      <div className="mx-auto max-w-7xl px-3 pb-12 sm:px-5 sm:pb-24">
+        <SiteContact />
+      </div>
+
+      <ChatbotButton
+        language={language}
+        currentUser={currentUser}
+        products={products}
+      />
+    </main>
+  );
+}
