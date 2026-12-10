@@ -75,7 +75,7 @@ const productionSheets = ["Laptops", "Accessories", "PC Parts"] as const;
 const workbookTitles = {
   Laptops: ["New & Clearance Laptops"],
   Accessories: ["Accessories"],
-  "PC Parts": ["PC Components", "PC Parts"],
+  "PC Parts": ["PC Component", "PC Components", "PC Parts"],
 } as const;
 
 function base64url(value: string) {
@@ -265,7 +265,16 @@ function findHeaderRow(
   for (let index = 0; index < searchLimit; index += 1) {
     const row = values[index] ?? [];
     const names = sheet === "Laptops" ? normalizeLaptopHeaders(row) : Array.from(row, normalizeHeader);
-    const headers = names.map((rawHeader) => {
+    // The PC Component template can leave D3 blank while keeping purchase
+    // codes in column D. Only infer the label for that exact column layout.
+    const hasUnlabeledPcPurchaseCodes = sheet === "PC Parts"
+      && !names.includes("pur_no") && names[3] === "" && names[4] === "sn"
+      && names[5] === "model_no" && names[6] === "warranty"
+      && ["classification", "classicification"].includes(names[7])
+      && names[8] === "brand" && names[9] === "model"
+      && names[11] === "in_stock_status" && names[12] === "qty";
+    const headers = names.map((rawHeader, column) => {
+      if (hasUnlabeledPcPurchaseCodes && column === 3) return "pur_no";
       const header = rawHeader === "s_n" ? "sn" : rawHeader === "mn" ? "model_no" : rawHeader;
       if (header === "retail_price") return "retail_price_mmk";
       if (sheet !== "Laptops" && (header === "classification" || header === "classicification")) return "category";

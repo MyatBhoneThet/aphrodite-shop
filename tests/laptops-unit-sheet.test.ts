@@ -35,7 +35,7 @@ describe("the Laptops tab's individual units", () => {
     vi.stubEnv("GOOGLE_SHEETS_CLIENT_EMAIL", "test@example.invalid");
     vi.stubEnv("GOOGLE_SHEETS_PRIVATE_KEY", privateKey.export({ type: "pkcs8", format: "pem" }).toString());
     const write = vi.fn();
-    const titles = { Laptops: "New & Clearance Laptops", Accessories: "Accessories", "PC Parts": "PC Components" };
+    const titles = { Laptops: "New & Clearance Laptops", Accessories: "Accessories", "PC Parts": "PC Component" };
     vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
       const address = String(url);
       if (address.includes("oauth2.googleapis.com")) return Response.json({ access_token: "test-token" });

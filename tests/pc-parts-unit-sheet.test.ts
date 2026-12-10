@@ -41,6 +41,18 @@ describe('PC Parts source units and filters',()=>{
    expect(hidden?.fullSpecs.comingSoon).toBeUndefined();
   }
  });
+ it('keeps the purchase code in column D when the PC Component template leaves its header blank', () => {
+  const values = sheet([]);
+  values['PC Parts'] = [
+   ['Remark ZYH', 'Buying Date', 'Remark', '', 'SN', 'Model No.', 'Warranty', 'Classification', 'Brand', 'Model', 'Specs (Details)', 'In-Stock Status', 'QTY', 'Retail Price', 'B2B Price update', 'Wholesale & SI Price update', 'Status'],
+   ['', '', '', 'P1', 'S1', 'B650', '', 'Mobo', 'MSI', 'B650M DDR5', 'AM5 / DDR5', 'Y', 1, 350_000, 320_000, '', 'BKK'],
+  ];
+  const product = parseProductionSheets(values).products[0];
+  expect(product).toMatchObject({
+   category: 'Mobo', stockQuantity: 1, sheetB2bPrice: 320_000,
+   sheetUnits: [{ code: 'P1', serialNumber: 'S1' }],
+  });
+ });
  it('never uses an incompatible board or a complete mini PC as a loose component',()=>{
   const board=map(parseProductionSheets(sheet([item('P1','S1')])).products[0],1);
   const cpu={...board,id:2,name:'Intel Core i5-14400F',category:'CPU',price:100000,specs:{},fullSpecs:{}};
